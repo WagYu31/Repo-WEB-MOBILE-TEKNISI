@@ -231,10 +231,10 @@ $role = $jabatan;
                                 // === Fee 30k ===
                                 $feeKodes = [];
                                 $sql = "SELECT k.kode FROM kegiatan k 
-                                        WHERE k.created_at >= '$monthStart' AND k.created_at < DATE_ADD('$monthEnd', INTERVAL 1 DAY)
-                                        AND k.paid REGEXP '^[0-9]+$' AND k.deleted_at IS NULL
-                                        AND NOT EXISTS (SELECT 1 FROM pendapatan_kegiatan pk WHERE pk.kode = k.kode)
-                                        GROUP BY k.kode";
+                                        WHERE k.paid REGEXP '^[0-9]+$' AND k.deleted_at IS NULL
+                                        AND NOT EXISTS (SELECT 1 FROM pendapatan_kegiatan pk WHERE pk.kode = k.kode AND pk.deleted_at IS NULL)
+                                        GROUP BY k.kode
+                                        HAVING MAX(k.created_at) >= '$monthStart' AND MAX(k.created_at) < DATE_ADD('$monthEnd', INTERVAL 1 DAY)";
                                 $res = mysqli_query($conn, $sql);
                                 while ($r = mysqli_fetch_assoc($res)) $feeKodes[] = $r['kode'];
 
@@ -242,7 +242,7 @@ $role = $jabatan;
                                 if (!empty($feeKodes)) {
                                     $kodePlaceholders = implode(',', array_fill(0, count($feeKodes), '?'));
                                     $kodeTypes = str_repeat('s', count($feeKodes));
-                                    $sql = "SELECT DISTINCT kode, teknisi_id FROM pelaksanaan_kegiatan WHERE kode IN ($kodePlaceholders) AND waktu_mulai IS NOT NULL";
+                                    $sql = "SELECT DISTINCT kode, teknisi_id FROM pelaksanaan_kegiatan WHERE kode IN ($kodePlaceholders) AND waktu_mulai IS NOT NULL AND deleted_at IS NULL";
                                     $stmt = $conn->prepare($sql);
                                     $stmt->bind_param($kodeTypes, ...$feeKodes);
                                     $stmt->execute();

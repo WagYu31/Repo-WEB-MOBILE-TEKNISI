@@ -54,10 +54,10 @@ $stmt->close();
 // === Fee 30k calculation across range ===
 $feeKodes = [];
 $sql = "SELECT k.kode FROM kegiatan k 
-        WHERE k.created_at >= '$rangeStart' AND k.created_at < DATE_ADD('$rangeEnd', INTERVAL 1 DAY)
-        AND k.paid REGEXP '^[0-9]+$' AND k.deleted_at IS NULL
-        AND NOT EXISTS (SELECT 1 FROM pendapatan_kegiatan pk WHERE pk.kode = k.kode)
-        GROUP BY k.kode";
+        WHERE k.paid REGEXP '^[0-9]+$' AND k.deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM pendapatan_kegiatan pk WHERE pk.kode = k.kode AND pk.deleted_at IS NULL)
+        GROUP BY k.kode
+        HAVING MAX(k.created_at) >= '$rangeStart' AND MAX(k.created_at) < DATE_ADD('$rangeEnd', INTERVAL 1 DAY)";
 $res = mysqli_query($conn, $sql);
 while ($r = mysqli_fetch_assoc($res)) $feeKodes[] = $r['kode'];
 
@@ -68,7 +68,7 @@ if (!empty($feeKodes)) {
     
     $sql = "SELECT DISTINCT kode, teknisi_id
             FROM pelaksanaan_kegiatan 
-            WHERE kode IN ($kodePlaceholders) AND waktu_mulai IS NOT NULL";
+            WHERE kode IN ($kodePlaceholders) AND waktu_mulai IS NOT NULL AND deleted_at IS NULL";
     $stmt = $conn->prepare($sql);
     $stmt->bind_param($kodeTypes, ...$feeKodes);
     $stmt->execute();

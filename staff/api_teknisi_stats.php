@@ -99,10 +99,10 @@ $totalPendapatan = floatval(mysqli_fetch_assoc($res_pendapatan)['total'] ?? 0);
 // 5. Get total fee (SAME LOGIC as web get_teknisi_data.php: 30k per kegiatan / jumlah teknisi)
 $feeKodes = [];
 $sql_fee_kodes = "SELECT k.kode FROM kegiatan k 
-                  WHERE k.created_at >= '$quarterStart' AND k.created_at < DATE_ADD('$quarterEnd', INTERVAL 1 DAY)
-                  AND k.paid REGEXP '^[0-9]+$' AND k.deleted_at IS NULL
-                  AND NOT EXISTS (SELECT 1 FROM pendapatan_kegiatan pk WHERE pk.kode = k.kode)
-                  GROUP BY k.kode";
+                  WHERE k.paid REGEXP '^[0-9]+$' AND k.deleted_at IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM pendapatan_kegiatan pk WHERE pk.kode = k.kode AND pk.deleted_at IS NULL)
+                  GROUP BY k.kode
+                  HAVING MAX(k.created_at) >= '$quarterStart' AND MAX(k.created_at) < DATE_ADD('$quarterEnd', INTERVAL 1 DAY)";
 $res_fk = mysqli_query($conn, $sql_fee_kodes);
 if ($res_fk) {
     while ($r = mysqli_fetch_assoc($res_fk)) {
@@ -115,7 +115,7 @@ if (!empty($feeKodes)) {
     $kodePlaceholders = implode(',', array_map(function($k) { return "'$k'"; }, $feeKodes));
     $sql_fee_tek = "SELECT DISTINCT kode, teknisi_id
                     FROM pelaksanaan_kegiatan 
-                    WHERE kode IN ($kodePlaceholders) AND waktu_mulai IS NOT NULL";
+                    WHERE kode IN ($kodePlaceholders) AND waktu_mulai IS NOT NULL AND deleted_at IS NULL";
     $res_ft = mysqli_query($conn, $sql_fee_tek);
     if ($res_ft) {
         $kodeTeknisi = [];

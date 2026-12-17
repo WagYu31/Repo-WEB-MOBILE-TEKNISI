@@ -159,11 +159,11 @@ if (isset($idTeknis) && $idTeknis !== null && $conn) {
             // --- 3. Calculate Fee ---
             $feeKodes = [];
             $sqlFeeList = "SELECT k.kode FROM kegiatan k 
-                    WHERE k.created_at >= '" . mysqli_real_escape_string($conn, $start_date) . " 00:00:00' 
-                      AND k.created_at <= '" . mysqli_real_escape_string($conn, $end_date) . " 23:59:59'
-                      AND k.paid REGEXP '^[0-9]+$' AND k.deleted_at IS NULL
-                      AND NOT EXISTS (SELECT 1 FROM pendapatan_kegiatan pk WHERE pk.kode = k.kode)
-                    GROUP BY k.kode";
+                    WHERE k.paid REGEXP '^[0-9]+$' AND k.deleted_at IS NULL
+                      AND NOT EXISTS (SELECT 1 FROM pendapatan_kegiatan pk WHERE pk.kode = k.kode AND pk.deleted_at IS NULL)
+                    GROUP BY k.kode
+                    HAVING MAX(k.created_at) >= '" . mysqli_real_escape_string($conn, $start_date) . " 00:00:00' 
+                      AND MAX(k.created_at) <= '" . mysqli_real_escape_string($conn, $end_date) . " 23:59:59'";
             $resFeeList = mysqli_query($conn, $sqlFeeList);
             if ($resFeeList) {
                 while ($r = mysqli_fetch_assoc($resFeeList)) $feeKodes[] = $r['kode'];
@@ -173,7 +173,7 @@ if (isset($idTeknis) && $idTeknis !== null && $conn) {
                 $kodePlaceholders = implode(',', array_map(function($k) use ($conn) { return "'" . mysqli_real_escape_string($conn, $k) . "'"; }, $feeKodes));
                 $sqlFeeShare = "SELECT DISTINCT kode, teknisi_id
                                 FROM pelaksanaan_kegiatan 
-                                WHERE kode IN ($kodePlaceholders) AND waktu_mulai IS NOT NULL";
+                                WHERE kode IN ($kodePlaceholders) AND waktu_mulai IS NOT NULL AND deleted_at IS NULL";
                 $resFS = mysqli_query($conn, $sqlFeeShare);
                 if ($resFS) {
                     $kodeTeknisi = [];
