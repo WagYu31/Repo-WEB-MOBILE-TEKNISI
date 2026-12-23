@@ -35,6 +35,15 @@ if ($colCheck && $colCheck->num_rows === 0) {
     $conn->query("ALTER TABLE `teknisi_live_location` ADD COLUMN `gps_disabled` TINYINT(1) DEFAULT 0 AFTER `is_mock`");
 }
 
+// Auto-add pending candidate columns for 2-point jump confirmation (anti-mental BTS/Wi-Fi indoor)
+$pendingColCheck = $conn->query("SHOW COLUMNS FROM `teknisi_live_location` LIKE 'pending_latitude'");
+if ($pendingColCheck && $pendingColCheck->num_rows === 0) {
+    $conn->query("ALTER TABLE `teknisi_live_location`
+        ADD COLUMN `pending_latitude` VARCHAR(50) DEFAULT NULL AFTER `battery`,
+        ADD COLUMN `pending_longitude` VARCHAR(50) DEFAULT NULL AFTER `pending_latitude`,
+        ADD COLUMN `pending_at` TIMESTAMP NULL DEFAULT NULL AFTER `pending_longitude`");
+}
+
 // Auto-create history log table for trip trail
 $createLogQuery = "CREATE TABLE IF NOT EXISTS `teknisi_location_log` (
     `id` BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -134,10 +143,12 @@ $accuracyStr = $inAcc !== null ? number_format(max(0.0, $inAcc), 1, '.', '') : n
 $speedStr = $inSpeed !== null ? number_format(max(0.0, $inSpeed), 1, '.', '') : null;
 $headingStr = $inHeading !== null ? number_format($inHeading, 1, '.', '') : null;
 
-// Ambil posisi terakhir dari DB untuk menyaring sinyal BTS kasar, teleport, & drift indoor
+// Ambil posisi terakhir dari DB untuk menyaring sinyal BTS kasar, teleport, lompatan 1x (mental), & drift indoor
 $existing = null;
 $stmtPrev = $conn->prepare("SELECT `latitude`, `longitude`, `accuracy`, `speed`, `heading`, `gps_disabled`,
-        TIMESTAMPDIFF(SECOND, `updated_at`, NOW()) AS `age_sec`
+        `pending_latitude`, `pending_longitude`,
+        TIMESTAMPDIFF(SECOND, `updated_at`, NOW()) AS `age_sec`,
+        TIMESTAMPDIFF(SECOND, `pending_at`, NOW()) AS `pending_age_sec`
     FROM `teknisi_live_location`
     WHERE `teknisi_id` = ?
     LIMIT 1");
@@ -152,7 +163,7 @@ if ($stmtPrev) {
     $stmtPrev->close();
 }
 
-$filterAction = 'accept'; // 'accept' | 'keep_heartbeat' | 'reject_teleport'
+$filterAction = 'accept'; // 'accept' | 'keep_heartbeat' | 'stage_pending' | 'reject_teleport'
 $filterReason = null;
 
 if ($existing !== null) {
@@ -165,9 +176,10 @@ if ($existing !== null) {
         $distM = haversineMeters($prevLat, $prevLon, $inLat, $inLon);
         $dt = max(1, $ageSec);
         $impliedKmh = ($distM / $dt) * 3.6;
+        $speedVal = $inSpeed !== null ? $inSpeed : 0.0;
 
         // 1. Filter lompatan tidak masuk akal / teleport (cell-tower spike, cache lama, atau bentrok 2 jalur kirim)
-        $isSnappingBackFromCoarse = ($prevAcc !== null && $prevAcc > 100.0 && $inAcc !== null && $inAcc <= 30.0);
+        $isSnappingBackFromCoarse = ($prevAcc !== null && $prevAcc > 80.0 && $inAcc !== null && $inAcc <= 30.0);
         $isImpossibleBurstJump = ($distM > 80.0 && $ageSec <= 15 && $impliedKmh > 180.0);
         $isImpossibleTeleport = ($distM > 300.0 && $ageSec <= 120 && $impliedKmh > 180.0);
         if (($isImpossibleBurstJump || $isImpossibleTeleport) && !$isSnappingBackFromCoarse) {
@@ -175,24 +187,47 @@ if ($existing !== null) {
             $filterReason = 'impossible_jump';
         }
 
-        // 2. Cegah sinyal BTS/Wi-Fi kasar menimpa titik GPS akurat
-        if ($filterAction === 'accept' && $inAcc !== null && $inAcc > 150.0 && $ageSec <= 1800 && ($prevAcc === null || $prevAcc <= 100.0)) {
+        // 2. Tolak sinyal BTS/Wi-Fi sangat kasar (>150m) menimpa titik GPS akurat
+        if ($filterAction === 'accept' && $inAcc !== null && $inAcc > 150.0 && ($prevAcc === null || $prevAcc <= 80.0)) {
             $filterAction = 'keep_heartbeat';
             $filterReason = 'coarse_accuracy';
         } elseif ($filterAction === 'accept' && $inAcc !== null && $inAcc > 500.0 && $ageSec <= 14400) {
             $filterAction = 'keep_heartbeat';
             $filterReason = 'very_coarse_accuracy';
-        } elseif ($filterAction === 'accept' && $inAcc !== null && $prevAcc !== null && $ageSec <= 180 && (
-            ($inAcc > 65.0 && $prevAcc <= 30.0 && $distM <= ($inAcc * 2.0)) ||
-            ($inAcc > 35.0 && $inAcc >= ($prevAcc * 1.8) && ($inSpeed === null || $inSpeed < 3.0) && $distM <= max(150.0, $inAcc * 2.5))
-        )) {
-            $filterAction = 'keep_heartbeat';
-            $filterReason = 'accuracy_degraded';
         }
 
-        // 3. Redam GPS drift/jitter kecil saat teknisi diam di dalam gedung
+        // 3. Konfirmasi 2-titik (hysteresis) untuk lompatan mencurigakan khas BTS/Wi-Fi/Mode Hemat Baterai
+        //    (loncat >100m dengan speed 0 / rendah, atau loncat >50m saat akurasi memburuk)
+        if ($filterAction === 'accept' && !$isSnappingBackFromCoarse) {
+            $isZeroSpeedJump = ($distM > 100.0 && $speedVal < 5.0);
+            $isDegradedJump = ($distM > 50.0 && $inAcc !== null && $prevAcc !== null && $prevAcc <= 30.0 && $inAcc > 45.0);
+            $isCoarseMediumJump = ($distM > 80.0 && $inAcc !== null && $inAcc > 80.0 && ($prevAcc === null || $prevAcc <= 40.0));
+
+            if ($isZeroSpeedJump || $isDegradedJump || $isCoarseMediumJump) {
+                $pendLat = parseNullableFloat($existing['pending_latitude'] ?? null);
+                $pendLon = parseNullableFloat($existing['pending_longitude'] ?? null);
+                $pendAgeSec = isset($existing['pending_age_sec']) && $existing['pending_age_sec'] !== null
+                    ? (int)$existing['pending_age_sec']
+                    : null;
+
+                $minConfirmSec = ($inAcc !== null && $inAcc > 80.0) ? 25 : 5;
+                $confirmedBySecondFix = false;
+                if ($pendLat !== null && $pendLon !== null && $pendAgeSec !== null && $pendAgeSec >= $minConfirmSec && $pendAgeSec <= 120) {
+                    $distToPending = haversineMeters($pendLat, $pendLon, $inLat, $inLon);
+                    if ($distToPending <= 100.0 && ($inAcc === null || $inAcc <= 120.0)) {
+                        $confirmedBySecondFix = true;
+                    }
+                }
+
+                if (!$confirmedBySecondFix) {
+                    $filterAction = 'stage_pending';
+                    $filterReason = $isZeroSpeedJump ? 'pending_zero_speed_jump' : 'pending_accuracy_jump';
+                }
+            }
+        }
+
+        // 4. Redam GPS drift/jitter kecil saat teknisi diam di dalam gedung
         if ($filterAction === 'accept' && $ageSec <= 300) {
-            $speedVal = $inSpeed !== null ? $inSpeed : 0.0;
             $isMuchMoreAccurate = ($inAcc !== null && $prevAcc !== null && ($inAcc + 10.0) < $prevAcc);
             if ($speedVal < 3.0 && !$isMuchMoreAccurate) {
                 if ($inAcc !== null && $inAcc <= 20.0) {
@@ -230,14 +265,50 @@ if ($filterAction === 'reject_teleport') {
     exit();
 }
 
+if ($filterAction === 'stage_pending') {
+    // Simpan kandidat lompatan ke pending_* tanpa memindahkan pin; baru pindah jika titik berikutnya konsisten
+    $stmtStage = $conn->prepare("UPDATE `teknisi_live_location`
+        SET `gps_disabled` = 0,
+            `battery` = COALESCE(?, `battery`),
+            `pending_latitude` = ?,
+            `pending_longitude` = ?,
+            `pending_at` = NOW(),
+            `updated_at` = NOW()
+        WHERE `teknisi_id` = ?");
+    if ($stmtStage) {
+        $stmtStage->bind_param("sssi", $battery, $latitudeStr, $longitudeStr, $teknisiId);
+        $stmtStage->execute();
+        $stmtStage->close();
+    }
+
+    echo json_encode([
+        'status' => true,
+        'filtered' => true,
+        'filter_reason' => $filterReason,
+        'message' => 'Menunggu konfirmasi titik berikutnya (anti-mental GPS indoor)',
+        'data' => [
+            'teknisi_id' => $teknisiId,
+            'latitude' => (string)$existing['latitude'],
+            'longitude' => (string)$existing['longitude'],
+            'accuracy' => $existing['accuracy'],
+            'speed' => $existing['speed'],
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]
+    ]);
+    exit();
+}
+
 if ($filterAction === 'keep_heartbeat') {
-    // Pertahankan koordinat stabil sebelumnya, tetapi segarkan status Online & baterai
+    // Pertahankan koordinat stabil sebelumnya, bersihkan pending jika masih di titik aman, & segarkan status Online
     $keepSpeed = ($filterReason === 'stationary_drift') ? '0.0' : $existing['speed'];
+    $clearPendingSql = ($filterReason === 'stationary_drift')
+        ? ", `pending_latitude` = NULL, `pending_longitude` = NULL, `pending_at` = NULL"
+        : "";
     $stmtHb = $conn->prepare("UPDATE `teknisi_live_location`
         SET `gps_disabled` = 0,
             `speed` = ?,
             `battery` = COALESCE(?, `battery`),
-            `updated_at` = NOW()
+            `updated_at` = NOW(){$clearPendingSql}
         WHERE `teknisi_id` = ?");
     if ($stmtHb) {
         $stmtHb->bind_param("ssi", $keepSpeed, $battery, $teknisiId);
@@ -262,10 +333,10 @@ if ($filterAction === 'keep_heartbeat') {
     exit();
 }
 
-// Upsert live location (koordinat lolos filter kualitas GPS)
+// Upsert live location (koordinat lolos filter kualitas GPS -> bersihkan pending)
 $stmt = $conn->prepare("INSERT INTO `teknisi_live_location` 
-    (`teknisi_id`, `latitude`, `longitude`, `accuracy`, `speed`, `heading`, `is_mock`, `gps_disabled`, `battery`, `updated_at`)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NOW())
+    (`teknisi_id`, `latitude`, `longitude`, `accuracy`, `speed`, `heading`, `is_mock`, `gps_disabled`, `battery`, `pending_latitude`, `pending_longitude`, `pending_at`, `updated_at`)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, NULL, NULL, NOW())
     ON DUPLICATE KEY UPDATE 
     `latitude` = VALUES(`latitude`),
     `longitude` = VALUES(`longitude`),
@@ -275,6 +346,9 @@ $stmt = $conn->prepare("INSERT INTO `teknisi_live_location`
     `is_mock` = VALUES(`is_mock`),
     `gps_disabled` = 0,
     `battery` = COALESCE(VALUES(`battery`), `battery`),
+    `pending_latitude` = NULL,
+    `pending_longitude` = NULL,
+    `pending_at` = NULL,
     `updated_at` = NOW()");
 
 if (!$stmt) {
