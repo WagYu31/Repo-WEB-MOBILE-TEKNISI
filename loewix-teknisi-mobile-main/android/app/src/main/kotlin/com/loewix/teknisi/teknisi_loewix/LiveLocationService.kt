@@ -28,11 +28,13 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
 
 class LiveLocationService : Service(), LocationListener {
 
@@ -50,6 +52,67 @@ class LiveLocationService : Service(), LocationListener {
         // Jam kerja pemantauan wajib: 06:00 s/d 20:00 WIB
         const val WORK_START_HOUR = 6
         const val WORK_END_HOUR = 20
+
+        // State sinkronisasi lintas foreground service & alarm background ping agar tidak saling timpa
+        @Volatile
+        private var lastPostedLocation: Location? = null
+
+        @Volatile
+        private var lastPostedTimeMs: Long = 0L
+
+        fun isBetterLocation(incoming: Location, current: Location?): Boolean {
+            if (incoming.latitude.isNaN() || incoming.longitude.isNaN()) return false
+            if (abs(incoming.latitude) < 0.00001 && abs(incoming.longitude) < 0.00001) return false
+            if (incoming.accuracy <= 0f) return false
+
+            val now = System.currentTimeMillis()
+            val ageMs = now - incoming.time
+            if (current == null) {
+                return incoming.accuracy <= 350f && ageMs <= 600_000L
+            }
+            if (ageMs > 300_000L) return false
+            if (incoming.accuracy > 200f && current.accuracy <= 100f) return false
+
+            val timeDelta = incoming.time - current.time
+            if (timeDelta < -120_000L) return false
+
+            // Tolak lompatan tidak masuk akal / teleport (>180 km/jam dalam <= 90 detik)
+            if (timeDelta in 1L..90_000L) {
+                val distM = current.distanceTo(incoming)
+                val impliedKmh = (distM / (timeDelta / 1000.0)) * 3.6
+                val snappingBackFromCoarse = current.accuracy > 100f && incoming.accuracy <= 30f
+                if (distM > 500f && impliedKmh > 180.0 && !snappingBackFromCoarse) {
+                    return false
+                }
+            }
+
+            // Jangan biarkan sinyal NETWORK_PROVIDER kasar (>60m) menimpa fix GPS/fused akurat (<=30m)
+            val isIncomingNetwork = incoming.provider == LocationManager.NETWORK_PROVIDER
+            val isCurrentPrecise = current.accuracy <= 30f && current.provider != LocationManager.NETWORK_PROVIDER
+            if (isIncomingNetwork && isCurrentPrecise && incoming.accuracy > 60f && timeDelta < 120_000L) {
+                return false
+            }
+
+            val accuracyDelta = incoming.accuracy - current.accuracy
+            val isMoreAccurate = accuracyDelta <= 0f
+            val isSignificantlyLessAccurate = accuracyDelta > 50f || (incoming.accuracy > 80f && current.accuracy <= 30f)
+            val isNewer = timeDelta > 0L
+            val isSignificantlyNewer = timeDelta > 120_000L
+
+            if (isMoreAccurate && isNewer) return true
+            if (isNewer && !isSignificantlyLessAccurate) return true
+            if (isSignificantlyNewer && incoming.accuracy <= 120f) return true
+            return false
+        }
+
+        private fun isTeleportJump(incoming: Location, prev: Location, elapsedMs: Long): Boolean {
+            if (elapsedMs !in 1L..120_000L) return false
+            val distM = prev.distanceTo(incoming)
+            if (distM <= 500f) return false
+            val impliedKmh = (distM / (elapsedMs / 1000.0)) * 3.6
+            val snappingBackFromCoarse = prev.accuracy > 100f && incoming.accuracy <= 30f
+            return impliedKmh > 180.0 && !snappingBackFromCoarse
+        }
 
         fun isWithinWorkingHours(): Boolean {
             val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Jakarta"))
@@ -173,20 +236,26 @@ class LiveLocationService : Service(), LocationListener {
 
             dismissGpsOffWarning(context)
 
+            // Jika Foreground Service baru saja mengirim lokasi < 35 detik lalu, jangan tumpang tindih
+            val nowMs = System.currentTimeMillis()
+            if ((nowMs - lastPostedTimeMs) < 35_000L) {
+                return
+            }
+
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
             var freshLoc: Location? = null
 
-            // Coba ambil lokasi aktif terbaru (Android 11+ API 30+)
+            // Coba ambil lokasi aktif terbaru (Android 11+ API 30+): prioritaskan fused -> GPS -> NETWORK terakhir
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val providers = mutableListOf<String>()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lm.allProviders.contains("fused")) {
                     providers.add("fused")
                 }
-                if (lm.allProviders.contains(LocationManager.NETWORK_PROVIDER)) {
-                    providers.add(LocationManager.NETWORK_PROVIDER)
-                }
                 if (lm.allProviders.contains(LocationManager.GPS_PROVIDER)) {
                     providers.add(LocationManager.GPS_PROVIDER)
+                }
+                if (lm.allProviders.contains(LocationManager.NETWORK_PROVIDER)) {
+                    providers.add(LocationManager.NETWORK_PROVIDER)
                 }
                 for (prov in providers) {
                     try {
@@ -200,30 +269,50 @@ class LiveLocationService : Service(), LocationListener {
                         }
                         latch.await(4500L, TimeUnit.MILLISECONDS)
                         val got = ref.get()
-                        if (got != null) {
+                        if (got != null && isBetterLocation(got, freshLoc)) {
                             freshLoc = got
-                            break
+                            if (got.accuracy <= 50f) {
+                                break
+                            }
                         }
                     } catch (_: Throwable) {}
                 }
             }
 
-            // Fallback ke lastKnownLocation terbaik (fused / gps / network / passive)
-            if (freshLoc == null) {
+            // Fallback ke lastKnownLocation terbaik yang masih segar & akurat
+            if (freshLoc == null || freshLoc.accuracy > 65f) {
                 val allProvs = listOf("fused", LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
                 for (prov in allProvs) {
                     try {
                         if (!lm.allProviders.contains(prov)) continue
                         @Suppress("MissingPermission")
                         val loc = lm.getLastKnownLocation(prov)
-                        if (loc != null && (freshLoc == null || loc.time > freshLoc!!.time)) {
+                        if (loc != null && isBetterLocation(loc, freshLoc)) {
                             freshLoc = loc
                         }
                     } catch (_: Throwable) {}
                 }
             }
 
-            val chosen = freshLoc ?: return
+            val chosenRaw = freshLoc ?: return
+            val prevPosted = lastPostedLocation
+            val chosen = if (prevPosted != null) {
+                val elapsedMs = nowMs - lastPostedTimeMs
+                if (isTeleportJump(chosenRaw, prevPosted, elapsedMs)) {
+                    return
+                }
+                if (chosenRaw.accuracy > 150f && prevPosted.accuracy <= 100f && elapsedMs <= 1_800_000L) {
+                    prevPosted
+                } else {
+                    chosenRaw
+                }
+            } else {
+                chosenRaw
+            }
+
+            lastPostedLocation = chosen
+            lastPostedTimeMs = System.currentTimeMillis()
+
             val isMock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 chosen.isMock
             } else {
@@ -237,9 +326,9 @@ class LiveLocationService : Service(), LocationListener {
                 put("teknisi_id", teknisiId)
                 put("latitude", chosen.latitude.toString())
                 put("longitude", chosen.longitude.toString())
-                put("accuracy", String.format("%.1f", chosen.accuracy))
-                put("speed", String.format("%.1f", speedKmh))
-                put("heading", String.format("%.1f", heading))
+                put("accuracy", String.format(Locale.US, "%.1f", chosen.accuracy))
+                put("speed", String.format(Locale.US, "%.1f", speedKmh))
+                put("heading", String.format(Locale.US, "%.1f", heading))
                 put("is_mock", if (isMock) 1 else 0)
                 put("gps_disabled", 0)
                 if (batPct != null && batPct in 0..100) {
@@ -525,18 +614,7 @@ class LiveLocationService : Service(), LocationListener {
     }
 
     private fun updateBestLocation(incoming: Location) {
-        val current = bestLocation
-        if (current == null) {
-            bestLocation = incoming
-            return
-        }
-        val timeDelta = incoming.time - current.time
-        val isMuchNewer = timeDelta > 30_000L
-        val isMoreAccurate = incoming.accuracy <= current.accuracy
-        if (!isMuchNewer && current.accuracy < 35f && incoming.accuracy > 100f) {
-            return
-        }
-        if (isMuchNewer || isMoreAccurate || timeDelta >= 0) {
+        if (isBetterLocation(incoming, bestLocation)) {
             bestLocation = incoming
         }
     }
@@ -550,7 +628,7 @@ class LiveLocationService : Service(), LocationListener {
                 if (hasForegroundLocationPermission(this)) {
                     @Suppress("MissingPermission")
                     val loc = lm.getLastKnownLocation(provider)
-                    if (loc != null && (candidate == null || loc.time > candidate.time)) {
+                    if (loc != null && isBetterLocation(loc, candidate)) {
                         candidate = loc
                     }
                 }
@@ -564,11 +642,13 @@ class LiveLocationService : Service(), LocationListener {
         if (listenersRegistered || !hasForegroundLocationPermission(this)) return
         val lm = (getSystemService(Context.LOCATION_SERVICE) as? LocationManager) ?: return
         locationManager = lm
+        var fusedRegistered = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             try {
                 @Suppress("MissingPermission")
                 if (lm.allProviders.contains("fused")) {
                     lm.requestLocationUpdates("fused", 15_000L, 10f, this, Looper.getMainLooper())
+                    fusedRegistered = true
                 }
             } catch (_: Throwable) {}
         }
@@ -578,12 +658,15 @@ class LiveLocationService : Service(), LocationListener {
                 lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 15_000L, 12f, this, Looper.getMainLooper())
             }
         } catch (_: Throwable) {}
-        try {
-            @Suppress("MissingPermission")
-            if (lm.allProviders.contains(LocationManager.NETWORK_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 20_000L, 15f, this, Looper.getMainLooper())
-            }
-        } catch (_: Throwable) {}
+        // Hindari sinyal BTS/Wi-Fi mentah bertarung dengan fused provider pada Android 12+
+        if (!fusedRegistered) {
+            try {
+                @Suppress("MissingPermission")
+                if (lm.allProviders.contains(LocationManager.NETWORK_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 25_000L, 25f, this, Looper.getMainLooper())
+                }
+            } catch (_: Throwable) {}
+        }
         listenersRegistered = true
     }
 
@@ -597,40 +680,55 @@ class LiveLocationService : Service(), LocationListener {
 
     private fun postLocationAsync(teknisiId: String, location: Location, forceHeartbeat: Boolean) {
         val now = System.currentTimeMillis()
-        val prevLoc = lastSentLocation
+        val prevLoc = lastSentLocation ?: lastPostedLocation
+        val prevTime = maxOf(lastSentTimeMs, lastPostedTimeMs)
+
+        if (prevLoc != null && isTeleportJump(location, prevLoc, now - prevTime)) {
+            return
+        }
+
+        val toSend = if (prevLoc != null && location.accuracy > 150f && prevLoc.accuracy <= 100f && (now - prevTime) <= 1_800_000L) {
+            if (!forceHeartbeat) return
+            prevLoc
+        } else {
+            location
+        }
+
         if (!forceHeartbeat && prevLoc != null) {
-            val movedMeters = prevLoc.distanceTo(location)
-            val elapsedSec = (now - lastSentTimeMs) / 1000L
-            if (movedMeters < 8f && elapsedSec < 18L) {
+            val movedMeters = prevLoc.distanceTo(toSend)
+            val elapsedSec = (now - prevTime) / 1000L
+            if (movedMeters < 10f && elapsedSec < 18L) {
                 return
             }
         }
-        if (forceHeartbeat && (now - lastSentTimeMs) < 18_000L) {
+        if (forceHeartbeat && (now - prevTime) < 18_000L) {
             return
         }
 
         lastSentTimeMs = now
-        lastSentLocation = location
+        lastSentLocation = toSend
+        lastPostedTimeMs = now
+        lastPostedLocation = toSend
 
         val isMock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            location.isMock
+            toSend.isMock
         } else {
             @Suppress("DEPRECATION")
-            location.isFromMockProvider
+            toSend.isFromMockProvider
         }
-        val speedKmh = if (location.hasSpeed()) (location.speed * 3.6f) else 0f
-        val heading = if (location.hasBearing()) location.bearing else 0f
+        val speedKmh = if (toSend.hasSpeed()) (toSend.speed * 3.6f) else 0f
+        val heading = if (toSend.hasBearing()) toSend.bearing else 0f
         val bm = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
         val batPct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
 
         ioExecutor.execute {
             postJsonSync(JSONObject().apply {
                 put("teknisi_id", teknisiId)
-                put("latitude", location.latitude.toString())
-                put("longitude", location.longitude.toString())
-                put("accuracy", String.format("%.1f", location.accuracy))
-                put("speed", String.format("%.1f", speedKmh))
-                put("heading", String.format("%.1f", heading))
+                put("latitude", toSend.latitude.toString())
+                put("longitude", toSend.longitude.toString())
+                put("accuracy", String.format(Locale.US, "%.1f", toSend.accuracy))
+                put("speed", String.format(Locale.US, "%.1f", speedKmh))
+                put("heading", String.format(Locale.US, "%.1f", heading))
                 put("is_mock", if (isMock) 1 else 0)
                 put("gps_disabled", 0)
                 if (batPct != null && batPct in 0..100) {

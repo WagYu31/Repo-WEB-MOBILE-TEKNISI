@@ -1409,7 +1409,11 @@ $todayStr = date("Y-m-d");
     try { filterPaneCollapsed = localStorage.getItem('lt_hide_filter_pane') === '1'; } catch (_) {}
     let customerMarkers = {};
     let teknisiMarkers = {};
-    let routePolylines = [];
+    let routeLines = {};
+    const osrmRouteCache = {};
+    const osrmAbortControllers = {};
+    let isFetchingTracking = false;
+    const prefersReducedMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     let selectedKegiatanKode = null;
     let hasInitialFit = false;
     let showLabels = true;
@@ -1490,16 +1494,78 @@ $todayStr = date("Y-m-d");
       });
     }
 
+    function cancelMarkerAnimation(marker) {
+      if (marker && marker._animRafId) {
+        cancelAnimationFrame(marker._animRafId);
+        marker._animRafId = null;
+      }
+    }
+
+    function animateMarkerTo(marker, targetLatLng, durationMs = 700) {
+      if (!marker) return;
+      const [toLat, toLon] = targetLatLng;
+      const prevTarget = marker._targetLatLng;
+      if (prevTarget && map.distance(prevTarget, targetLatLng) < 6) {
+        return;
+      }
+      marker._targetLatLng = [toLat, toLon];
+
+      const cur = marker.getLatLng();
+      const distM = map.distance([cur.lat, cur.lng], targetLatLng);
+      if (distM < 6) {
+        return;
+      }
+      cancelMarkerAnimation(marker);
+      if (prefersReducedMotion || distM > 2500) {
+        marker.setLatLng(targetLatLng);
+        return;
+      }
+
+      const startLat = cur.lat;
+      const startLon = cur.lng;
+      const startTime = performance.now();
+      const step = (now) => {
+        const t = Math.min(1, (now - startTime) / durationMs);
+        const eased = 1 - Math.pow(1 - t, 3);
+        marker.setLatLng([
+          startLat + (toLat - startLat) * eased,
+          startLon + (toLon - startLon) * eased
+        ]);
+        if (t < 1) {
+          marker._animRafId = requestAnimationFrame(step);
+        } else {
+          marker._animRafId = null;
+        }
+      };
+      marker._animRafId = requestAnimationFrame(step);
+    }
+
+    function abortOsrmRequest(rKey) {
+      if (osrmAbortControllers[rKey]) {
+        try { osrmAbortControllers[rKey].abort(); } catch (_) {}
+        delete osrmAbortControllers[rKey];
+      }
+    }
+
     function clearMapLayers() {
-      routePolylines.forEach(p => map.removeLayer(p));
-      routePolylines = [];
+      Object.keys(osrmAbortControllers).forEach(k => abortOsrmRequest(k));
+      Object.values(routeLines).forEach(p => map.removeLayer(p));
+      routeLines = {};
+      Object.keys(osrmRouteCache).forEach(k => delete osrmRouteCache[k]);
       Object.values(customerMarkers).forEach(m => map.removeLayer(m));
-      Object.values(teknisiMarkers).forEach(m => map.removeLayer(m));
+      Object.values(teknisiMarkers).forEach(m => {
+        cancelMarkerAnimation(m);
+        map.removeLayer(m);
+      });
       customerMarkers = {};
       teknisiMarkers = {};
     }
 
     async function fetchTrackingData(isBackgroundPoll = false) {
+      if (isBackgroundPoll && (isFetchingTracking || document.hidden)) {
+        return;
+      }
+      isFetchingTracking = true;
       try {
         const dateVal = document.getElementById('trackingDate').value || '<?php echo $todayStr; ?>';
         const fetchOpts = isBackgroundPoll ? { priority: 'low' } : {};
@@ -1518,6 +1584,8 @@ $todayStr = date("Y-m-d");
         }
       } catch (err) {
         console.error("Gagal memuat data tracking kegiatan:", err);
+      } finally {
+        isFetchingTracking = false;
       }
     }
 
@@ -1829,12 +1897,11 @@ $todayStr = date("Y-m-d");
     }
 
     function renderMapLayers() {
-      routePolylines.forEach(p => map.removeLayer(p));
-      routePolylines = [];
-
       const activeCustKodes = new Set();
       const activeTekIds = new Set();
+      const activeRouteKeys = new Set();
       const boundsList = [];
+      const tekEntries = new Map();
 
       const visibleKeys = new Set(getFilteredKegiatan().map(k => kegKey(k)));
 
@@ -1882,14 +1949,27 @@ $todayStr = date("Y-m-d");
               </div>
             </div>`;
 
+          const custIconSig = `${keg.nama_customer}|${pinCategory}`;
           if (customerMarkers[uKey]) {
-            customerMarkers[uKey].setLatLng([cLat, cLon]);
-            customerMarkers[uKey].setIcon(createCustomerIcon(keg.nama_customer, pinCategory));
-            customerMarkers[uKey].getPopup().setContent(custPopup);
+            const cm = customerMarkers[uKey];
+            const prevLatLng = cm.getLatLng();
+            if (map.distance([prevLatLng.lat, prevLatLng.lng], [cLat, cLon]) >= 2) {
+              cm.setLatLng([cLat, cLon]);
+            }
+            if (cm._iconSig !== custIconSig) {
+              cm.setIcon(createCustomerIcon(keg.nama_customer, pinCategory));
+              cm._iconSig = custIconSig;
+            }
+            if (cm._popupHtml !== custPopup) {
+              cm.getPopup().setContent(custPopup);
+              cm._popupHtml = custPopup;
+            }
           } else {
             const marker = L.marker([cLat, cLon], { icon: createCustomerIcon(keg.nama_customer, pinCategory) })
               .addTo(map)
               .bindPopup(custPopup);
+            marker._iconSig = custIconSig;
+            marker._popupHtml = custPopup;
             marker.on('click', () => focusKegiatan(uKey));
             customerMarkers[uKey] = marker;
           }
@@ -1900,75 +1980,242 @@ $todayStr = date("Y-m-d");
           const tLon = parseFloat(tek.live_longitude);
           if (isNaN(tLat) || isNaN(tLon) || tLat === 0 || tLon === 0) return;
 
-          activeTekIds.add(String(tek.teknisi_id));
+          const tekIdStr = String(tek.teknisi_id);
+          activeTekIds.add(tekIdStr);
           boundsList.push([tLat, tLon]);
 
-          if (hasCustCoord) {
-            const line = L.polyline([[tLat, tLon], [cLat, cLon]], {
-              color: isSelected ? '#ff5b22' : '#64748b',
-              weight: isSelected ? 4 : 1.8,
-              dashArray: isSelected ? '6, 6' : '4, 8',
-              opacity: isSelected ? 0.92 : 0.35
-            }).addTo(map);
-            routePolylines.push(line);
-
-            if (isSelected) {
-              fetch(`https://router.project-osrm.org/route/v1/driving/${tLon},${tLat};${cLon},${cLat}?overview=full&geometries=geojson&snapping=any`)
-                .then(r => r.json())
-                .then(res => {
-                  if (res.code === 'Ok' && res.routes && res.routes.length > 0) {
-                    const rt = res.routes[0];
-                    const roadCoords = rt.geometry.coordinates.map(c => [c[1], c[0]]);
-                    line.setLatLngs([[tLat, tLon], ...roadCoords, [cLat, cLon]]);
-                    line.setStyle({ dashArray: null, weight: 4.5, opacity: 0.95 });
-                    const km = (rt.distance / 1000).toFixed(1);
-                    const etaMin = Math.max(1, Math.round(rt.duration / 60));
-                    if (selectedKegiatanKode === uKey) {
-                      updateFocusBanner(keg, `<span class="focus-eta-pill"><i class="fa-solid fa-route"></i> ${km} km (~${etaMin} mnt)</span>`);
-                    }
-                  }
-                })
-                .catch(() => {});
+          // Pilih tugas prioritas tertinggi untuk popup marker teknisi (Fokus selalu menang)
+          const skLower = String(tek.status_kerja || '').toLowerCase();
+          const priority = isSelected
+            ? 100
+            : ((skLower.includes('berjalan') || skLower.includes('dikerjakan')) ? 50 : ((!keg.is_waiting && !keg.is_upcoming) ? 20 : 5));
+          const prevEntry = tekEntries.get(tekIdStr);
+          if (!prevEntry) {
+            tekEntries.set(tekIdStr, { tek, keg, uKey, tLat, tLon, isSelected, priority, taskKeys: new Set([uKey]) });
+          } else {
+            prevEntry.taskKeys.add(uKey);
+            if (priority > prevEntry.priority) {
+              prevEntry.tek = tek;
+              prevEntry.keg = keg;
+              prevEntry.uKey = uKey;
+              prevEntry.tLat = tLat;
+              prevEntry.tLon = tLon;
+              prevEntry.isSelected = isSelected;
+              prevEntry.priority = priority;
             }
           }
 
-          const tekPhone = String(tek.telp || '').replace(/[^0-9]/g, '').replace(/^0/, '');
-          const tekPopup = `
-            <div style="min-width: 205px; font-size: 12px;">
-              <div style="font-size: 13.5px; font-weight:700; color:#0f172a; margin-bottom:2px;">
-                ${escHtml(tek.nama)} ${tek.is_ketua ? '<span class="badge-ketua">Ketua</span>' : ''}
-              </div>
-              <div style="margin-bottom:6px; display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
-                ${tek.is_online
-                  ? `<span class="gps-pill-online"><span class="dot-online" aria-hidden="true"></span>Online • ${Math.round(parseFloat(tek.speed || 0))} km/jam</span>`
-                    + (tek.battery ? `<span class="tek-meta-chip"><i class="fa-solid fa-battery-three-quarters" style="color:#16a34a;" aria-hidden="true"></i>${escHtml(String(tek.battery))}%</span>` : '')
-                  : (tek.gps_mati_jam_kerja
-                    ? `<span class="gps-pill-alert"><span class="dot-alert" aria-hidden="true"></span>${tek.gps_disabled ? 'GPS HP Dimatikan' : 'GPS Mati'} • ${escHtml(formatLastSeen(tek.last_seen_seconds))}</span>`
-                    : `<span class="gps-pill-offline"><span class="dot-offline" aria-hidden="true"></span>Aktif ${escHtml(formatLastSeen(tek.last_seen_seconds))}</span>`)
-                }
-              </div>
-              <div style="font-size:11.5px; color:#475569; line-height:1.45;">
-                <div><b>Tujuan:</b> ${escHtml(keg.nama_customer)}</div>
-                <div><b>Status Kerja:</b> ${escHtml(tek.status_kerja)}</div>
-                ${tek.jarak_ke_lokasi_km !== null ? `<div style="color:#ea580c; font-weight:700; margin-top:2px;">Jarak lurus: ~${tek.jarak_ke_lokasi_km} km</div>` : ''}
-              </div>
-              ${tekPhone ? `<a href="https://wa.me/62${tekPhone}" target="_blank" rel="noopener" style="display:inline-flex; align-items:center; gap:5px; margin-top:8px; color:#15803d; font-weight:700; font-size:11.5px; text-decoration:none;"><i class="fa-brands fa-whatsapp"></i> Chat WhatsApp</a>` : ''}
-            </div>`;
+          if (hasCustCoord && showCustPin) {
+            const rKey = `${uKey}__${tekIdStr}`;
+            activeRouteKeys.add(rKey);
 
-          if (teknisiMarkers[tek.teknisi_id]) {
-            teknisiMarkers[tek.teknisi_id].setLatLng([tLat, tLon]);
-            teknisiMarkers[tek.teknisi_id].setIcon(createTeknisiIcon(tek.is_online, tek.nama));
-            teknisiMarkers[tek.teknisi_id].getPopup().setContent(tekPopup);
-          } else {
-            const marker = L.marker([tLat, tLon], { icon: createTeknisiIcon(tek.is_online, tek.nama) })
-              .addTo(map)
-              .bindPopup(tekPopup);
-            teknisiMarkers[tek.teknisi_id] = marker;
+            if (isSelected) {
+              const cached = osrmRouteCache[rKey];
+              const isCacheValid = Boolean(
+                cached &&
+                (Date.now() - cached.fetchedAt) < 600000 &&
+                map.distance([cached.fromLat, cached.fromLon], [tLat, tLon]) < 30 &&
+                map.distance([cached.toLat, cached.toLon], [cLat, cLon]) < 15
+              );
+
+              if (isCacheValid) {
+                const roadPts = [[tLat, tLon], ...cached.roadCoords, [cLat, cLon]];
+                if (routeLines[rKey]) {
+                  if (routeLines[rKey]._mode !== 'osrm' || routeLines[rKey]._cacheStamp !== cached.fetchedAt) {
+                    routeLines[rKey].setLatLngs(roadPts);
+                    routeLines[rKey].setStyle({ color: '#ff5b22', weight: 4.5, dashArray: null, opacity: 0.95 });
+                    routeLines[rKey]._mode = 'osrm';
+                    routeLines[rKey]._cacheStamp = cached.fetchedAt;
+                  }
+                  routeLines[rKey].bringToFront();
+                } else {
+                  const line = L.polyline(roadPts, {
+                    color: '#ff5b22',
+                    weight: 4.5,
+                    dashArray: null,
+                    opacity: 0.95
+                  }).addTo(map);
+                  line._mode = 'osrm';
+                  line._cacheStamp = cached.fetchedAt;
+                  routeLines[rKey] = line;
+                }
+                updateFocusBanner(keg, `<span class="focus-eta-pill"><i class="fa-solid fa-route"></i> ${cached.km} km (~${cached.etaMin} mnt)</span>`);
+              } else {
+                // Jangan hapus/reset polyline jalan yang sudah ada saat teknisi bergeser sedikit — update halus saat OSRM selesai
+                if (!routeLines[rKey]) {
+                  const line = L.polyline([[tLat, tLon], [cLat, cLon]], {
+                    color: '#ff5b22',
+                    weight: 4,
+                    dashArray: '6, 6',
+                    opacity: 0.92
+                  }).addTo(map);
+                  line._mode = 'straight_selected';
+                  routeLines[rKey] = line;
+                } else if (routeLines[rKey]._mode === 'idle') {
+                  routeLines[rKey].setLatLngs([[tLat, tLon], [cLat, cLon]]);
+                  routeLines[rKey].setStyle({ color: '#ff5b22', weight: 4, dashArray: '6, 6', opacity: 0.92 });
+                  routeLines[rKey]._mode = 'straight_selected';
+                  routeLines[rKey].bringToFront();
+                }
+
+                const fetchCoordKey = `${tLat.toFixed(4)},${tLon.toFixed(4)}->${cLat.toFixed(4)},${cLon.toFixed(4)}`;
+                if (routeLines[rKey]._fetchingCoordKey !== fetchCoordKey) {
+                  abortOsrmRequest(rKey);
+                  const controller = new AbortController();
+                  osrmAbortControllers[rKey] = controller;
+                  routeLines[rKey]._fetchingCoordKey = fetchCoordKey;
+
+                  fetch(`https://router.project-osrm.org/route/v1/driving/${tLon},${tLat};${cLon},${cLat}?overview=full&geometries=geojson&snapping=any`, {
+                    signal: controller.signal
+                  })
+                    .then(r => r.json())
+                    .then(res => {
+                      if (osrmAbortControllers[rKey] === controller) {
+                        delete osrmAbortControllers[rKey];
+                      }
+                      if (res.code === 'Ok' && res.routes && res.routes.length > 0) {
+                        const rt = res.routes[0];
+                        const roadCoords = rt.geometry.coordinates.map(c => [c[1], c[0]]);
+                        const km = (rt.distance / 1000).toFixed(1);
+                        const etaMin = Math.max(1, Math.round(rt.duration / 60));
+                        const fetchedAt = Date.now();
+                        osrmRouteCache[rKey] = {
+                          fromLat: tLat,
+                          fromLon: tLon,
+                          toLat: cLat,
+                          toLon: cLon,
+                          roadCoords,
+                          km,
+                          etaMin,
+                          fetchedAt
+                        };
+                        const activeLine = routeLines[rKey];
+                        if (activeLine && selectedKegiatanKode === uKey) {
+                          activeLine.setLatLngs([[tLat, tLon], ...roadCoords, [cLat, cLon]]);
+                          activeLine.setStyle({ color: '#ff5b22', weight: 4.5, dashArray: null, opacity: 0.95 });
+                          activeLine._mode = 'osrm';
+                          activeLine._cacheStamp = fetchedAt;
+                          activeLine.bringToFront();
+                          updateFocusBanner(keg, `<span class="focus-eta-pill"><i class="fa-solid fa-route"></i> ${km} km (~${etaMin} mnt)</span>`);
+                        }
+                      }
+                    })
+                    .catch(() => {
+                      if (osrmAbortControllers[rKey] === controller) {
+                        delete osrmAbortControllers[rKey];
+                      }
+                      if (routeLines[rKey] && routeLines[rKey]._fetchingCoordKey === fetchCoordKey) {
+                        routeLines[rKey]._fetchingCoordKey = null;
+                      }
+                    });
+                }
+              }
+            } else {
+              abortOsrmRequest(rKey);
+              const idlePts = [[tLat, tLon], [cLat, cLon]];
+              if (routeLines[rKey]) {
+                const line = routeLines[rKey];
+                const prevEndKey = line._idleKey;
+                const nextEndKey = `${tLat.toFixed(5)},${tLon.toFixed(5)}->${cLat.toFixed(5)},${cLon.toFixed(5)}`;
+                if (line._mode !== 'idle' || prevEndKey !== nextEndKey) {
+                  line.setLatLngs(idlePts);
+                  line.setStyle({ color: '#64748b', weight: 1.8, dashArray: '4, 8', opacity: 0.35 });
+                  line._mode = 'idle';
+                  line._idleKey = nextEndKey;
+                  line._fetchingCoordKey = null;
+                }
+              } else {
+                const line = L.polyline(idlePts, {
+                  color: '#64748b',
+                  weight: 1.8,
+                  dashArray: '4, 8',
+                  opacity: 0.35
+                }).addTo(map);
+                line._mode = 'idle';
+                line._idleKey = `${tLat.toFixed(5)},${tLon.toFixed(5)}->${cLat.toFixed(5)},${cLon.toFixed(5)}`;
+                routeLines[rKey] = line;
+              }
+            }
           }
         });
       });
 
-      // Remove stale markers when switching dates or completed items
+      // Render marker teknisi secara terdeduplikasi + pisahkan halus bila >1 teknisi di titik persis sama
+      const sortedTekEntries = Array.from(tekEntries.entries())
+        .sort((a, b) => Number(a[0]) - Number(b[0]));
+
+      sortedTekEntries.forEach(([tekIdStr, entry]) => {
+        const { tek, keg, tLat, tLon, taskKeys } = entry;
+
+        // Cegah 2 ikon motor bertumpuk persis & saling berkedip dengan offset deterministik kecil (~11m)
+        const cluster = sortedTekEntries.filter(([, other]) =>
+          map.distance([tLat, tLon], [other.tLat, other.tLon]) < 15
+        );
+        let dispLat = tLat;
+        let dispLon = tLon;
+        if (cluster.length > 1) {
+          const idx = cluster.findIndex(([id]) => id === tekIdStr);
+          const angle = (2 * Math.PI * idx) / cluster.length;
+          const radiusDeg = 0.00010;
+          dispLat = tLat + radiusDeg * Math.sin(angle);
+          dispLon = tLon + radiusDeg * Math.cos(angle);
+        }
+
+        const extraTaskCount = Math.max(0, taskKeys.size - 1);
+        const tekPhone = String(tek.telp || '').replace(/[^0-9]/g, '').replace(/^0/, '');
+        const tekPopup = `
+          <div style="min-width: 205px; font-size: 12px;">
+            <div style="font-size: 13.5px; font-weight:700; color:#0f172a; margin-bottom:2px;">
+              ${escHtml(tek.nama)} ${tek.is_ketua ? '<span class="badge-ketua">Ketua</span>' : ''}
+            </div>
+            <div style="margin-bottom:6px; display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+              ${tek.is_online
+                ? `<span class="gps-pill-online"><span class="dot-online" aria-hidden="true"></span>Online • ${Math.round(parseFloat(tek.speed || 0))} km/jam</span>`
+                  + (tek.battery ? `<span class="tek-meta-chip"><i class="fa-solid fa-battery-three-quarters" style="color:#16a34a;" aria-hidden="true"></i>${escHtml(String(tek.battery))}%</span>` : '')
+                : (tek.gps_mati_jam_kerja
+                  ? `<span class="gps-pill-alert"><span class="dot-alert" aria-hidden="true"></span>${tek.gps_disabled ? 'GPS HP Dimatikan' : 'GPS Mati'} • ${escHtml(formatLastSeen(tek.last_seen_seconds))}</span>`
+                  : `<span class="gps-pill-offline"><span class="dot-offline" aria-hidden="true"></span>Aktif ${escHtml(formatLastSeen(tek.last_seen_seconds))}</span>`)
+              }
+            </div>
+            <div style="font-size:11.5px; color:#475569; line-height:1.45;">
+              <div><b>Tujuan:</b> ${escHtml(keg.nama_customer)}${extraTaskCount > 0 ? ` <span style="color:#64748b;font-size:10.5px;">(+${extraTaskCount} jadwal lain)</span>` : ''}</div>
+              <div><b>Status Kerja:</b> ${escHtml(tek.status_kerja)}</div>
+              ${tek.jarak_ke_lokasi_km !== null ? `<div style="color:#ea580c; font-weight:700; margin-top:2px;">Jarak lurus: ~${tek.jarak_ke_lokasi_km} km</div>` : ''}
+            </div>
+            ${tekPhone ? `<a href="https://wa.me/62${tekPhone}" target="_blank" rel="noopener" style="display:inline-flex; align-items:center; gap:5px; margin-top:8px; color:#15803d; font-weight:700; font-size:11.5px; text-decoration:none;"><i class="fa-brands fa-whatsapp"></i> Chat WhatsApp</a>` : ''}
+          </div>`;
+
+        const tekIconSig = `${tek.is_online ? 1 : 0}|${tek.nama}`;
+        if (teknisiMarkers[tekIdStr]) {
+          const tm = teknisiMarkers[tekIdStr];
+          animateMarkerTo(tm, [dispLat, dispLon], 700);
+          if (tm._iconSig !== tekIconSig) {
+            tm.setIcon(createTeknisiIcon(tek.is_online, tek.nama));
+            tm._iconSig = tekIconSig;
+          }
+          if (tm._popupHtml !== tekPopup) {
+            tm.getPopup().setContent(tekPopup);
+            tm._popupHtml = tekPopup;
+          }
+        } else {
+          const marker = L.marker([dispLat, dispLon], { icon: createTeknisiIcon(tek.is_online, tek.nama) })
+            .addTo(map)
+            .bindPopup(tekPopup);
+          marker._iconSig = tekIconSig;
+          marker._popupHtml = tekPopup;
+          marker._targetLatLng = [dispLat, dispLon];
+          teknisiMarkers[tekIdStr] = marker;
+        }
+      });
+
+      // Hapus rute & marker yang sudah tidak aktif
+      Object.keys(routeLines).forEach(rKey => {
+        if (!activeRouteKeys.has(rKey)) {
+          abortOsrmRequest(rKey);
+          map.removeLayer(routeLines[rKey]);
+          delete routeLines[rKey];
+        }
+      });
       Object.keys(customerMarkers).forEach(k => {
         if (!activeCustKodes.has(k)) {
           map.removeLayer(customerMarkers[k]);
@@ -1977,6 +2224,7 @@ $todayStr = date("Y-m-d");
       });
       Object.keys(teknisiMarkers).forEach(id => {
         if (!activeTekIds.has(String(id))) {
+          cancelMarkerAnimation(teknisiMarkers[id]);
           map.removeLayer(teknisiMarkers[id]);
           delete teknisiMarkers[id];
         }
@@ -2056,12 +2304,12 @@ $todayStr = date("Y-m-d");
       renderKegiatanSidebar();
       renderMapLayers();
 
-      const marker = teknisiMarkers[tekId];
+      const marker = teknisiMarkers[String(tekId)];
       if (marker) {
         if (window.innerWidth < 992) {
           document.getElementById('trackingDrawer')?.classList.add('mobile-hidden');
         }
-        map.flyTo(marker.getLatLng(), 16, { duration: 0.9 });
+        map.flyTo(marker._targetLatLng || marker.getLatLng(), 16, { duration: 0.9 });
         setTimeout(() => marker.openPopup(), 350);
       } else {
         focusKegiatan(trackKey);
@@ -2131,6 +2379,12 @@ $todayStr = date("Y-m-d");
       updateFocusBanner(null);
       clearMapLayers();
       fetchTrackingData(false);
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        fetchTrackingData(true);
+      }
     });
 
     syncFilterUiState();

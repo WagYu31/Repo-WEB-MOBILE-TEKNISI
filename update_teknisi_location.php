@@ -78,7 +78,26 @@ if ($teknisiId && $gpsDisabled === 1 && (!$latitude || !$longitude)) {
     exit();
 }
 
-if (!$teknisiId || !$latitude || !$longitude) {
+function parseNullableFloat($val) {
+    if ($val === null || $val === '') {
+        return null;
+    }
+    $clean = str_replace(',', '.', trim((string)$val));
+    return is_numeric($clean) ? (float)$clean : null;
+}
+
+function haversineMeters($lat1, $lon1, $lat2, $lon2) {
+    $earthRadius = 6371000.0;
+    $dLat = deg2rad($lat2 - $lat1);
+    $dLon = deg2rad($lon2 - $lon1);
+    $a = sin($dLat / 2) * sin($dLat / 2)
+       + cos(deg2rad($lat1)) * cos(deg2rad($lat2))
+       * sin($dLon / 2) * sin($dLon / 2);
+    $c = 2 * atan2(sqrt($a), sqrt(max(0.0, 1.0 - $a)));
+    return $earthRadius * $c;
+}
+
+if (!$teknisiId || $latitude === null || $longitude === null || $latitude === '' || $longitude === '') {
     http_response_code(400);
     echo json_encode([
         'status' => false,
@@ -88,15 +107,157 @@ if (!$teknisiId || !$latitude || !$longitude) {
 }
 
 $teknisiId = (int)$teknisiId;
-$latitude = (string)$latitude;
-$longitude = (string)$longitude;
-$accuracy = $accuracy !== null ? (string)$accuracy : null;
-$speed = $speed !== null ? (string)$speed : null;
-$heading = $heading !== null ? (string)$heading : null;
+$inLat = parseNullableFloat($latitude);
+$inLon = parseNullableFloat($longitude);
+$inAcc = parseNullableFloat($accuracy);
+$inSpeed = parseNullableFloat($speed);
+$inHeading = parseNullableFloat($heading);
 $isMock = (int)$isMock;
-$battery = $battery !== null ? (string)$battery : null;
+$battery = $battery !== null && $battery !== '' ? trim((string)$battery) : null;
 
-// Upsert live location
+if (
+    $inLat === null || $inLon === null ||
+    abs($inLat) > 90.0 || abs($inLon) > 180.0 ||
+    (abs($inLat) < 0.00001 && abs($inLon) < 0.00001)
+) {
+    http_response_code(400);
+    echo json_encode([
+        'status' => false,
+        'message' => 'Koordinat latitude/longitude tidak valid',
+    ]);
+    exit();
+}
+
+$latitudeStr = rtrim(rtrim(sprintf('%.7F', $inLat), '0'), '.');
+$longitudeStr = rtrim(rtrim(sprintf('%.7F', $inLon), '0'), '.');
+$accuracyStr = $inAcc !== null ? number_format(max(0.0, $inAcc), 1, '.', '') : null;
+$speedStr = $inSpeed !== null ? number_format(max(0.0, $inSpeed), 1, '.', '') : null;
+$headingStr = $inHeading !== null ? number_format($inHeading, 1, '.', '') : null;
+
+// Ambil posisi terakhir dari DB untuk menyaring sinyal BTS kasar, teleport, & drift indoor
+$existing = null;
+$stmtPrev = $conn->prepare("SELECT `latitude`, `longitude`, `accuracy`, `speed`, `heading`, `gps_disabled`,
+        TIMESTAMPDIFF(SECOND, `updated_at`, NOW()) AS `age_sec`
+    FROM `teknisi_live_location`
+    WHERE `teknisi_id` = ?
+    LIMIT 1");
+if ($stmtPrev) {
+    $stmtPrev->bind_param("i", $teknisiId);
+    if ($stmtPrev->execute()) {
+        $resPrev = $stmtPrev->get_result();
+        if ($resPrev && $resPrev->num_rows > 0) {
+            $existing = $resPrev->fetch_assoc();
+        }
+    }
+    $stmtPrev->close();
+}
+
+$filterAction = 'accept'; // 'accept' | 'keep_heartbeat' | 'reject_teleport'
+$filterReason = null;
+
+if ($existing !== null) {
+    $prevLat = parseNullableFloat($existing['latitude'] ?? null);
+    $prevLon = parseNullableFloat($existing['longitude'] ?? null);
+    $prevAcc = parseNullableFloat($existing['accuracy'] ?? null);
+    $ageSec = max(0, (int)($existing['age_sec'] ?? 999999));
+
+    if ($prevLat !== null && $prevLon !== null && !(abs($prevLat) < 0.00001 && abs($prevLon) < 0.00001)) {
+        $distM = haversineMeters($prevLat, $prevLon, $inLat, $inLon);
+        $dt = max(1, $ageSec);
+        $impliedKmh = ($distM / $dt) * 3.6;
+
+        // 1. Filter lompatan tidak masuk akal / teleport (cell-tower spike, cache lama, atau bentrok 2 HP)
+        $isSnappingBackFromCoarse = ($prevAcc !== null && $prevAcc > 100.0 && $inAcc !== null && $inAcc <= 30.0);
+        if ($distM > 500.0 && $ageSec <= 120 && $impliedKmh > 180.0 && !$isSnappingBackFromCoarse) {
+            $filterAction = 'reject_teleport';
+            $filterReason = 'impossible_jump';
+        }
+
+        // 2. Cegah sinyal BTS/Wi-Fi kasar (>150m) menimpa titik GPS akurat
+        if ($filterAction === 'accept' && $inAcc !== null && $inAcc > 150.0 && $ageSec <= 1800 && ($prevAcc === null || $prevAcc <= 100.0)) {
+            $filterAction = 'keep_heartbeat';
+            $filterReason = 'coarse_accuracy';
+        } elseif ($filterAction === 'accept' && $inAcc !== null && $inAcc > 500.0 && $ageSec <= 14400) {
+            $filterAction = 'keep_heartbeat';
+            $filterReason = 'very_coarse_accuracy';
+        } elseif ($filterAction === 'accept' && $inAcc !== null && $inAcc > 65.0 && $prevAcc !== null && $prevAcc <= 25.0 && $ageSec <= 180 && $distM <= ($inAcc * 1.5)) {
+            $filterAction = 'keep_heartbeat';
+            $filterReason = 'accuracy_degraded';
+        }
+
+        // 3. Redam GPS drift/jitter kecil saat teknisi diam di dalam gedung
+        if ($filterAction === 'accept' && $ageSec <= 300) {
+            $speedVal = $inSpeed !== null ? $inSpeed : 0.0;
+            $isMuchMoreAccurate = ($inAcc !== null && $prevAcc !== null && ($inAcc + 10.0) < $prevAcc);
+            if ($speedVal < 3.0 && !$isMuchMoreAccurate) {
+                if ($inAcc !== null && $inAcc <= 20.0) {
+                    $deadbandM = 8.0;
+                } elseif ($inAcc !== null && $inAcc <= 50.0) {
+                    $deadbandM = max(12.0, $inAcc * 0.6);
+                } else {
+                    $deadbandM = 25.0;
+                }
+                if ($distM < $deadbandM) {
+                    $filterAction = 'keep_heartbeat';
+                    $filterReason = 'stationary_drift';
+                }
+            }
+        }
+    }
+}
+
+if ($filterAction === 'reject_teleport') {
+    // Jangan ubah latitude/longitude maupun updated_at agar spike/HP kedua tidak membajak posisi
+    echo json_encode([
+        'status' => true,
+        'filtered' => true,
+        'filter_reason' => $filterReason,
+        'message' => 'Koordinat lompat disaring untuk menjaga kestabilan GPS',
+        'data' => [
+            'teknisi_id' => $teknisiId,
+            'latitude' => (string)$existing['latitude'],
+            'longitude' => (string)$existing['longitude'],
+            'accuracy' => $existing['accuracy'],
+            'speed' => $existing['speed'],
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]
+    ]);
+    exit();
+}
+
+if ($filterAction === 'keep_heartbeat') {
+    // Pertahankan koordinat stabil sebelumnya, tetapi segarkan status Online & baterai
+    $keepSpeed = ($filterReason === 'stationary_drift') ? '0.0' : $existing['speed'];
+    $stmtHb = $conn->prepare("UPDATE `teknisi_live_location`
+        SET `gps_disabled` = 0,
+            `speed` = ?,
+            `battery` = COALESCE(?, `battery`),
+            `updated_at` = NOW()
+        WHERE `teknisi_id` = ?");
+    if ($stmtHb) {
+        $stmtHb->bind_param("ssi", $keepSpeed, $battery, $teknisiId);
+        $stmtHb->execute();
+        $stmtHb->close();
+    }
+
+    echo json_encode([
+        'status' => true,
+        'filtered' => true,
+        'filter_reason' => $filterReason,
+        'message' => 'Heartbeat diterima (koordinat stabil dipertahankan)',
+        'data' => [
+            'teknisi_id' => $teknisiId,
+            'latitude' => (string)$existing['latitude'],
+            'longitude' => (string)$existing['longitude'],
+            'accuracy' => $existing['accuracy'],
+            'speed' => $keepSpeed,
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]
+    ]);
+    exit();
+}
+
+// Upsert live location (koordinat lolos filter kualitas GPS)
 $stmt = $conn->prepare("INSERT INTO `teknisi_live_location` 
     (`teknisi_id`, `latitude`, `longitude`, `accuracy`, `speed`, `heading`, `is_mock`, `gps_disabled`, `battery`, `updated_at`)
     VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NOW())
@@ -117,26 +278,28 @@ if (!$stmt) {
     exit();
 }
 
-$stmt->bind_param("isssssis", $teknisiId, $latitude, $longitude, $accuracy, $speed, $heading, $isMock, $battery);
+$stmt->bind_param("isssssis", $teknisiId, $latitudeStr, $longitudeStr, $accuracyStr, $speedStr, $headingStr, $isMock, $battery);
 $success = $stmt->execute();
 
 if ($success) {
-    // Record trail log
+    // Record trail log (hanya koordinat bersih yang lolos filter)
     $logStmt = $conn->prepare("INSERT INTO `teknisi_location_log` (`teknisi_id`, `latitude`, `longitude`, `speed`, `is_mock`, `created_at`) VALUES (?, ?, ?, ?, ?, NOW())");
     if ($logStmt) {
-        $logStmt->bind_param("isssi", $teknisiId, $latitude, $longitude, $speed, $isMock);
+        $logStmt->bind_param("isssi", $teknisiId, $latitudeStr, $longitudeStr, $speedStr, $isMock);
         $logStmt->execute();
+        $logStmt->close();
     }
 
     echo json_encode([
         'status' => true,
+        'filtered' => false,
         'message' => 'Lokasi teknisi berhasil diperbarui',
         'data' => [
             'teknisi_id' => $teknisiId,
-            'latitude' => $latitude,
-            'longitude' => $longitude,
-            'accuracy' => $accuracy,
-            'speed' => $speed,
+            'latitude' => $latitudeStr,
+            'longitude' => $longitudeStr,
+            'accuracy' => $accuracyStr,
+            'speed' => $speedStr,
             'updated_at' => date('Y-m-d H:i:s'),
         ]
     ]);

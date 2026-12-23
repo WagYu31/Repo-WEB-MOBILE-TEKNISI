@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
@@ -68,12 +69,13 @@ class LiveTrackingService {
 
       _isTracking = true;
 
-      // Kirim titik segar & tetap jalankan stream FusedLocation saat app aktif/minimized (optimal di dalam gedung)
+      // Di Android, Native LiveLocationService adalah pengirim utama (foreground + background).
+      // Stream Flutter tetap aktif hanya sebagai penguat akurasi tinggi saat app dibuka agar tidak bentrok kirim ganda.
       if (isWithinWorkingHoursWib()) {
         unawaited(_captureAndSendCurrentPosition());
       }
       _startPositionStream();
-      _startHeartbeatTimer();
+      _startHeartbeatTimer(intervalSeconds: 60);
       return;
     }
 
@@ -84,7 +86,7 @@ class LiveTrackingService {
       await _captureAndSendCurrentPosition();
     }
     _startPositionStream();
-    _startHeartbeatTimer();
+    _startHeartbeatTimer(intervalSeconds: 25);
   }
 
   /// Sync ulang service native (dipanggil setelah izin lokasi / baterai baru diberikan)
@@ -200,7 +202,7 @@ class LiveTrackingService {
 
     const locationSettings = LocationSettings(
       accuracy: LocationAccuracy.high,
-      distanceFilter: 15,
+      distanceFilter: 20,
     );
 
     _positionSubscription = Geolocator.getPositionStream(
@@ -217,9 +219,9 @@ class LiveTrackingService {
     );
   }
 
-  void _startHeartbeatTimer() {
+  void _startHeartbeatTimer({int intervalSeconds = 25}) {
     _heartbeatTimer?.cancel();
-    _heartbeatTimer = Timer.periodic(const Duration(seconds: 25), (_) async {
+    _heartbeatTimer = Timer.periodic(Duration(seconds: intervalSeconds), (_) async {
       if (!_isTracking || !isWithinWorkingHoursWib()) return;
       await _captureAndSendCurrentPosition();
     });
@@ -235,7 +237,14 @@ class LiveTrackingService {
           timeLimit: const Duration(seconds: 8),
         );
       } catch (_) {
-        position = await Geolocator.getLastKnownPosition();
+        final lastKnown = await Geolocator.getLastKnownPosition();
+        if (lastKnown != null) {
+          final ageSec = DateTime.now().difference(lastKnown.timestamp).inSeconds;
+          // Hanya gunakan lastKnown jika masih segar (<= 2 menit) dan cukup akurat (<= 80m)
+          if (ageSec <= 120 && lastKnown.accuracy > 0 && lastKnown.accuracy <= 80.0) {
+            position = lastKnown;
+          }
+        }
       }
       if (position != null) {
         await _sendPositionToServer(position);
@@ -248,14 +257,44 @@ class LiveTrackingService {
   Future<void> _sendPositionToServer(Position position) async {
     if (_teknisiId == null || _teknisiId!.isEmpty || !isWithinWorkingHoursWib()) return;
 
+    if (position.latitude.isNaN || position.longitude.isNaN) return;
+    if (position.latitude.abs() < 0.00001 && position.longitude.abs() < 0.00001) return;
+    if (position.accuracy <= 0 || position.accuracy > (_lastSentPosition != null ? 150.0 : 250.0)) {
+      return;
+    }
+
     if (_lastSentPosition != null) {
+      final prev = _lastSentPosition!;
       final distance = Geolocator.distanceBetween(
-        _lastSentPosition!.latitude,
-        _lastSentPosition!.longitude,
+        prev.latitude,
+        prev.longitude,
         position.latitude,
         position.longitude,
       );
-      if (distance < 5 && DateTime.now().difference(_lastSentPosition!.timestamp).inSeconds < 15) {
+      final elapsedSec = DateTime.now().difference(prev.timestamp).inSeconds;
+
+      // Tolak lompatan teleport (>180 km/jam dalam <= 2 menit)
+      if (distance > 500 && elapsedSec > 0 && elapsedSec <= 120) {
+        final impliedKmh = (distance / elapsedSec) * 3.6;
+        final snappingFromCoarse = prev.accuracy > 100 && position.accuracy <= 30;
+        if (impliedKmh > 180 && !snappingFromCoarse) {
+          return;
+        }
+      }
+
+      // Cegah fix BTS/Wi-Fi kasar menimpa fix GPS akurat yang baru diterima
+      if (position.accuracy > 65 && prev.accuracy <= 25 && elapsedSec <= 180 && distance <= position.accuracy * 1.5) {
+        return;
+      }
+
+      // Redam drift/jitter kecil saat diam di dalam ruangan
+      final speedKmh = position.speed * 3.6;
+      final deadbandM = math.max(10.0, math.min(25.0, position.accuracy * 0.5));
+      if (speedKmh < 3.0 && distance < deadbandM && elapsedSec < 45) {
+        return;
+      }
+
+      if (distance < 8 && elapsedSec < 18) {
         return;
       }
     }

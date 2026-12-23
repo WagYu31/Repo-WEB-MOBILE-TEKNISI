@@ -43,9 +43,17 @@ Future<void> _sendWatchdogLocationIfWorkingHours(Map<String, dynamic>? inputData
         timeLimit: const Duration(seconds: 10),
       );
     } catch (_) {
-      pos = await Geolocator.getLastKnownPosition();
+      final lastKnown = await Geolocator.getLastKnownPosition();
+      if (lastKnown != null) {
+        final ageSec = DateTime.now().difference(lastKnown.timestamp).inSeconds;
+        if (ageSec <= 180 && lastKnown.accuracy > 0 && lastKnown.accuracy <= 100.0) {
+          pos = lastKnown;
+        }
+      }
     }
     if (pos == null) return;
+    if (pos.latitude.abs() < 0.00001 && pos.longitude.abs() < 0.00001) return;
+    if (pos.accuracy <= 0 || pos.accuracy > 150.0) return;
 
     await http.post(
       Uri.parse('https://jadwal.id-giti.com/update_teknisi_location.php'),
