@@ -166,21 +166,26 @@ if ($existing !== null) {
         $dt = max(1, $ageSec);
         $impliedKmh = ($distM / $dt) * 3.6;
 
-        // 1. Filter lompatan tidak masuk akal / teleport (cell-tower spike, cache lama, atau bentrok 2 HP)
+        // 1. Filter lompatan tidak masuk akal / teleport (cell-tower spike, cache lama, atau bentrok 2 jalur kirim)
         $isSnappingBackFromCoarse = ($prevAcc !== null && $prevAcc > 100.0 && $inAcc !== null && $inAcc <= 30.0);
-        if ($distM > 500.0 && $ageSec <= 120 && $impliedKmh > 180.0 && !$isSnappingBackFromCoarse) {
+        $isImpossibleBurstJump = ($distM > 80.0 && $ageSec <= 15 && $impliedKmh > 180.0);
+        $isImpossibleTeleport = ($distM > 300.0 && $ageSec <= 120 && $impliedKmh > 180.0);
+        if (($isImpossibleBurstJump || $isImpossibleTeleport) && !$isSnappingBackFromCoarse) {
             $filterAction = 'reject_teleport';
             $filterReason = 'impossible_jump';
         }
 
-        // 2. Cegah sinyal BTS/Wi-Fi kasar (>150m) menimpa titik GPS akurat
+        // 2. Cegah sinyal BTS/Wi-Fi kasar menimpa titik GPS akurat
         if ($filterAction === 'accept' && $inAcc !== null && $inAcc > 150.0 && $ageSec <= 1800 && ($prevAcc === null || $prevAcc <= 100.0)) {
             $filterAction = 'keep_heartbeat';
             $filterReason = 'coarse_accuracy';
         } elseif ($filterAction === 'accept' && $inAcc !== null && $inAcc > 500.0 && $ageSec <= 14400) {
             $filterAction = 'keep_heartbeat';
             $filterReason = 'very_coarse_accuracy';
-        } elseif ($filterAction === 'accept' && $inAcc !== null && $inAcc > 65.0 && $prevAcc !== null && $prevAcc <= 25.0 && $ageSec <= 180 && $distM <= ($inAcc * 1.5)) {
+        } elseif ($filterAction === 'accept' && $inAcc !== null && $prevAcc !== null && $ageSec <= 180 && (
+            ($inAcc > 65.0 && $prevAcc <= 30.0 && $distM <= ($inAcc * 2.0)) ||
+            ($inAcc > 35.0 && $inAcc >= ($prevAcc * 1.8) && ($inSpeed === null || $inSpeed < 3.0) && $distM <= max(150.0, $inAcc * 2.5))
+        )) {
             $filterAction = 'keep_heartbeat';
             $filterReason = 'accuracy_degraded';
         }
