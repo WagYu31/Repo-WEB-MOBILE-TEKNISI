@@ -23,11 +23,11 @@ header('Expires: Mon, 26 Jul 1997 05:00:00 GMT');
 // KONFIGURASI VERSI - UBAH DI SINI UNTUK FORCE UPDATE
 // ═══════════════════════════════════════════════
 $response = [
-    'min_version'     => '4.0.38',   // Versi minimum yang dibolehkan
-    'latest_version'  => '4.0.38',   // Versi terbaru yang tersedia
-    'update_url'      => 'https://jadwal.id-giti.com/staff/download/teknisi-v4.0.38.apk?v=' . time(), // URL download APK (bypassing CDN cache)
-    'update_message'  => 'Versi terbaru (v4.0.38) tersedia! Peningkatan stabilitas aplikasi, fitur Dokumen BAST & sinkronisasi jadwal.',
-    'force_message'   => 'Silakan perbarui ke versi v4.0.38 untuk peningkatan stabilitas aplikasi, fitur Dokumen BAST & kelancaran pengiriman laporan.',
+    'min_version'     => '4.0.39',   // Versi minimum yang dibolehkan
+    'latest_version'  => '4.0.39',   // Versi terbaru yang tersedia
+    'update_url'      => 'https://jadwal.id-giti.com/staff/download/teknisi-v4.0.39.apk?v=' . time(), // URL download APK (bypassing CDN cache)
+    'update_message'  => 'Versi terbaru (v4.0.39) tersedia! Sinkronisasi absensi kunjungan lapangan otomatis & indikator batas jam pulang kantor.',
+    'force_message'   => 'Silakan perbarui ke versi v4.0.39 untuk sinkronisasi absensi kunjungan lapangan & indikator peringatan jam pulang kantor.',
 ];
 
 echo json_encode($response);

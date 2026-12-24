@@ -11,20 +11,26 @@ String pelaksanaanSendResponseToJson(PelaksanaanSendResponse data) => json.encod
 class PelaksanaanSendResponse {
     String message;
     Data? data;
+    Map<String, dynamic>? absensiSync;
 
     PelaksanaanSendResponse({
         required this.message,
         this.data,
+        this.absensiSync,
     });
 
     factory PelaksanaanSendResponse.fromJson(Map<String, dynamic> json) => PelaksanaanSendResponse(
         message: json["message"],
         data: json["data"] != null ? Data.fromJson(json["data"]) : null,
+        absensiSync: json["absensi_sync"] is Map
+            ? Map<String, dynamic>.from(json["absensi_sync"] as Map)
+            : null,
     );
 
     Map<String, dynamic> toJson() => {
         "message": message,
         "data": data?.toJson(),
+        if (absensiSync != null) "absensi_sync": absensiSync,
     };
 }
 

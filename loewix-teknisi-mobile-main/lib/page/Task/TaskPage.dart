@@ -563,37 +563,46 @@ class _TaskPageState extends State<TaskPage> {
       messageIcon = Icons.schedule_rounded;
     }
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: messageColor.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: messageColor.withValues(alpha: 0.25)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: messageColor.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(messageIcon, color: messageColor, size: 18),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              message,
-              style: TextStyle(
-                fontFamily: 'Poppins',
-                color: const Color(0xFF0F172A),
-                fontWeight: FontWeight.w600,
-                fontSize: 12.5,
-              ),
-            ),
-          ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if ((status == 'menunggu laporan' || status == 'selesai') && _buildOfficeCheckoutLockInfo(useFinishedTime: true) != null) ...[
+          _PulsingOfficeWarningBanner(info: _buildOfficeCheckoutLockInfo(useFinishedTime: true)!),
+          const SizedBox(height: 10),
         ],
-      ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: messageColor.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: messageColor.withValues(alpha: 0.25)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: messageColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(messageIcon, color: messageColor, size: 18),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  message,
+                  style: const TextStyle(
+                    fontFamily: 'Poppins',
+                    color: Color(0xFF0F172A),
+                    fontWeight: FontWeight.w600,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -1423,6 +1432,10 @@ class _TaskPageState extends State<TaskPage> {
                   ],
                 ),
               ),
+            if (start && _buildOfficeCheckoutLockInfo(useFinishedTime: false) != null) ...[
+              _PulsingOfficeWarningBanner(info: _buildOfficeCheckoutLockInfo(useFinishedTime: false)!),
+              const SizedBox(height: 12),
+            ],
             Container(
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(16),
@@ -1766,20 +1779,47 @@ class _TaskPageState extends State<TaskPage> {
     if (!mounted) return;
     Navigator.pop(context);
 
-    QuickAlert.show(
-      context: context,
-      type: res is PelaksanaanSendResponse
-          ? QuickAlertType.success
-          : QuickAlertType.error,
-      title: res is PelaksanaanSendResponse ? 'Berhasil' : 'Gagal',
-      text: res is PelaksanaanSendResponse ? res.message : res.toString(),
-      onConfirmBtnTap: () {
-        Provider.of<TaskGetAllProvider>(context, listen: false).getTask();
-        // Refresh dashboard list
-        Provider.of<DetailTaskGetProvider>(context, listen: false).getTask(id);
-        Navigator.popUntil(context, (r) => r.isFirst);
-      },
-    );
+    if (res is PelaksanaanSendResponse) {
+      final sync = res.absensiSync;
+      final bool mustCheckinOffice = sync != null && sync['must_checkin_office'] == true;
+      if (mustCheckinOffice) {
+        await _showAnimatedOfficeWarningDialog(
+          title: (sync['warning_title'] ?? 'Batas Absen Pagi Terlewat!').toString(),
+          badgeText: '🔒 Absen Masuk Lapangan Terkunci (> ${sync['check_in_limit'] ?? '09:30'} WIB)',
+          message: (sync['warning_message'] ??
+                  'Tugas dimulai, namun kunjungan ini melewati jam absen pagi. Pastikan Anda sudah melakukan Absen Masuk di kantor.')
+              .toString(),
+          onConfirm: () {
+            Provider.of<TaskGetAllProvider>(context, listen: false).getTask();
+            Provider.of<DetailTaskGetProvider>(context, listen: false).getTask(id);
+            Navigator.popUntil(context, (r) => r.isFirst);
+          },
+        );
+        return;
+      }
+
+      final String extraNote = (sync != null && sync['synced'] == true)
+          ? '\n\n✅ Absen Masuk (${sync['jam'] ?? ''} WIB) tercatat otomatis.'
+          : '';
+      QuickAlert.show(
+        context: context,
+        type: QuickAlertType.success,
+        title: 'Berhasil',
+        text: '${res.message}$extraNote',
+        onConfirmBtnTap: () {
+          Provider.of<TaskGetAllProvider>(context, listen: false).getTask();
+          Provider.of<DetailTaskGetProvider>(context, listen: false).getTask(id);
+          Navigator.popUntil(context, (r) => r.isFirst);
+        },
+      );
+    } else {
+      QuickAlert.show(
+        context: context,
+        type: QuickAlertType.error,
+        title: 'Gagal',
+        text: res.toString(),
+      );
+    }
   }
 
   Future<void> _finishTask() async {
@@ -1790,8 +1830,9 @@ class _TaskPageState extends State<TaskPage> {
     );
 
     final position = GoogleMapSample.currentPosition!;
+    final coProvider = Provider.of<CoProvider>(context, listen: false);
 
-    final res = await Provider.of<CoProvider>(context, listen: false).doCo(
+    final res = await coProvider.doCo(
       data.id.toString(),
       id,
       position.latitude.toString(),
@@ -1800,19 +1841,55 @@ class _TaskPageState extends State<TaskPage> {
       isMock: position.isMocked,
     );
 
+    if (!mounted) return;
     Navigator.pop(context);
+
+    final isSuccess = res == 'Pelaksanaan kegiatan berhasil diselesaikan';
+    final sync = coProvider.absensiSync;
+    final localLock = _buildOfficeCheckoutLockInfo(useFinishedTime: false);
+    final bool mustReturnOffice = isSuccess &&
+        ((sync != null && sync['must_return_office'] == true) ||
+            (sync == null && localLock != null));
+
+    if (mustReturnOffice) {
+      final distTxt = sync != null && sync['distance_km'] != null
+          ? '${sync['distance_km']} km'
+          : (localLock?['distance_label'] ?? '< 15 km');
+      final tierTxt = sync != null && sync['tier'] != null
+          ? sync['tier'].toString()
+          : (localLock?['tier'] ?? 'Dekat Kantor');
+      final minTimeTxt = sync != null && sync['min_checkout_time'] != null
+          ? '${sync['min_checkout_time']} WIB'
+          : (localLock?['min_time'] ?? '17:30 WIB');
+      final warnTitle = (sync != null && sync['warning_title'] != null)
+          ? sync['warning_title'].toString()
+          : 'Wajib Absen Pulang di Kantor!';
+      final warnMsg = (sync != null && sync['warning_message'] != null)
+          ? sync['warning_message'].toString()
+          : 'Tugas pelanggan berhasil diselesaikan, namun Absen Pulang BELUM tercatat karena lokasi masih $distTxt ($tierTxt) sebelum batas $minTimeTxt.\n\nSilakan kembali ke kantor untuk melakukan Absen Pulang.';
+
+      await _showAnimatedOfficeWarningDialog(
+        title: warnTitle,
+        badgeText: '🔒 Absen Pulang Terkunci • $distTxt ($tierTxt)',
+        message: warnMsg,
+        onConfirm: () {
+          Provider.of<TaskGetAllProvider>(context, listen: false).getTask();
+          Provider.of<DetailTaskGetProvider>(context, listen: false).getTask(id);
+          Navigator.popUntil(context, (r) => r.isFirst);
+        },
+      );
+      return;
+    }
+
+    final String syncedNote = (isSuccess && sync != null && sync['synced'] == true)
+        ? '\n\n✅ Absen Pulang lapangan (${sync['jam'] ?? ''} WIB) tercatat otomatis!'
+        : '';
 
     QuickAlert.show(
       context: context,
-      type: res == 'Pelaksanaan kegiatan berhasil diselesaikan'
-          ? QuickAlertType.success
-          : QuickAlertType.error,
-      title: res == 'Pelaksanaan kegiatan berhasil diselesaikan'
-          ? 'Berhasil'
-          : 'Gagal',
-      text: res == 'Pelaksanaan kegiatan berhasil diselesaikan'
-          ? res
-          : res.toString(),
+      type: isSuccess ? QuickAlertType.success : QuickAlertType.error,
+      title: isSuccess ? 'Berhasil' : 'Gagal',
+      text: isSuccess ? '$res$syncedNote' : res.toString(),
       onConfirmBtnTap: () {
         Provider.of<TaskGetAllProvider>(context, listen: false).getTask();
         // Refresh dashboard list
@@ -2830,4 +2907,417 @@ class _TaskPageState extends State<TaskPage> {
     CoachMarkHelper.show(context: sheetCtx, targets: targets, key: 'task_sheet');
   }
 
+  bool _isCurrentTeknisiTesting() {
+    for (final t in data.dataTeknisi) {
+      if (t.teknisiId == _idTeknisi &&
+          t.namaDataTeknisi.toLowerCase().contains('testing')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Map<String, String>? _buildOfficeCheckoutLockInfo({required bool useFinishedTime}) {
+    final now = DateTime.now();
+    if (now.year < 2027 && !_isCurrentTeknisiTesting()) {
+      return null;
+    }
+
+    double? lat = double.tryParse((data.lat ?? '').toString());
+    double? lon = double.tryParse((data.lon ?? '').toString());
+    final pos = GoogleMapSample.currentPosition;
+    if ((lat == null || lon == null || (lat == 0 && lon == 0)) && pos != null) {
+      lat = pos.latitude;
+      lon = pos.longitude;
+    }
+    if (lat == null || lon == null || (lat == 0 && lon == 0)) {
+      return null;
+    }
+
+    DateTime checkDt = now;
+    if (useFinishedTime) {
+      final filtered = data.pelaksanaan
+          .where((a) => a.kegiatanId == data.id && a.teknisiId == _idTeknisi)
+          .toList();
+      if (filtered.isEmpty) return null;
+      final ws = filtered.last.waktuSelesai?.toString() ?? '';
+      final parsed = DateTime.tryParse(ws);
+      if (parsed == null) return null;
+      if (parsed.year != now.year || parsed.month != now.month || parsed.day != now.day) {
+        return null;
+      }
+      checkDt = parsed;
+    }
+
+    const officeLat = -6.130189784035325;
+    const officeLon = 106.75142085117402;
+    final distKm = (_calculateDistance(lat, lon, officeLat, officeLon) / 1000.0);
+    final distRounded = (distKm * 10).round() / 10.0;
+
+    final bool isSaturday = checkDt.weekday == DateTime.saturday;
+    final int baseEndMin = isSaturday ? 13 * 60 : (17 * 60 + 30); // Shift M: 17:30 / Sabtu 13:00
+    int buffer = 0;
+    String tier;
+    if (distRounded > 40.0) {
+      buffer = 120;
+      tier = 'Luar Kota >40km';
+    } else if (distRounded >= 25.0) {
+      buffer = 90;
+      tier = 'Jauh 25-40km';
+    } else if (distRounded >= 15.0) {
+      buffer = 60;
+      tier = 'Menengah 15-25km';
+    } else {
+      buffer = 0;
+      tier = 'Dekat <15km';
+    }
+    int minOutMin = baseEndMin - buffer;
+    if (minOutMin < 11 * 60 + 15) {
+      minOutMin = 11 * 60 + 15;
+    }
+    final currMin = checkDt.hour * 60 + checkDt.minute;
+    if (currMin >= minOutMin) {
+      return null;
+    }
+
+    final hh = (minOutMin ~/ 60).toString().padLeft(2, '0');
+    final mm = (minOutMin % 60).toString().padLeft(2, '0');
+    final minTimeStr = '$hh:$mm WIB';
+    final subtitle = distRounded < 15.0
+        ? 'Jarak ${distRounded.toStringAsFixed(1)} km (< 15 km dari kantor) & belum pukul $minTimeStr. Silakan kembali ke kantor untuk Absen Pulang.'
+        : 'Jarak ${distRounded.toStringAsFixed(1)} km ($tier), selesai sebelum pukul $minTimeStr. Silakan kembali ke kantor untuk Absen Pulang.';
+
+    return {
+      'title': 'ABSEN PULANG TERKUNCI — SILAKAN KE KANTOR',
+      'subtitle': subtitle,
+      'distance_label': '${distRounded.toStringAsFixed(1)} km',
+      'tier': tier,
+      'min_time': minTimeStr,
+    };
+  }
+
+  Future<void> _showAnimatedOfficeWarningDialog({
+    required String title,
+    required String badgeText,
+    required String message,
+    required VoidCallback onConfirm,
+  }) async {
+    HapticFeedback.heavyImpact();
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: const Color(0xFF0F172A).withValues(alpha: 0.78),
+      builder: (dialogCtx) => _ReturnOfficeWarningDialog(
+        title: title,
+        badgeText: badgeText,
+        message: message,
+        onConfirm: () {
+          Navigator.of(dialogCtx).pop();
+          onConfirm();
+        },
+      ),
+    );
+  }
+
+}
+
+class _PulsingOfficeWarningBanner extends StatefulWidget {
+  final Map<String, String> info;
+  const _PulsingOfficeWarningBanner({required this.info});
+
+  @override
+  State<_PulsingOfficeWarningBanner> createState() => _PulsingOfficeWarningBannerState();
+}
+
+class _PulsingOfficeWarningBannerState extends State<_PulsingOfficeWarningBanner>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 850),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, _) {
+        final t = _ctrl.value;
+        return Container(
+          padding: const EdgeInsets.all(13),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                Color.lerp(const Color(0xFFFFFBEB), const Color(0xFFFEF2F2), t)!,
+                Color.lerp(const Color(0xFFFEF3C7), const Color(0xFFFEE2E2), t)!,
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(
+              color: Color.lerp(const Color(0xFFF59E0B), const Color(0xFFDC2626), t)!,
+              width: 1.6,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFFEF4444).withValues(alpha: 0.12 + 0.18 * t),
+                blurRadius: 8 + 8 * t,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Transform.scale(
+                scale: 0.94 + 0.12 * t,
+                child: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFFF59E0B), Color(0xFFDC2626)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: const Center(
+                    child: Icon(Icons.lock_clock_rounded, color: Colors.white, size: 20),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.info['title'] ?? 'ABSEN PULANG TERKUNCI — SILAKAN KE KANTOR',
+                      style: const TextStyle(
+                        fontFamily: 'Poppins',
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFFB91C1C),
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      widget.info['subtitle'] ?? 'Silakan kembali ke kantor untuk melakukan Absen Pulang.',
+                      style: const TextStyle(
+                        fontFamily: 'Poppins',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF7C2D12),
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ReturnOfficeWarningDialog extends StatefulWidget {
+  final String title;
+  final String badgeText;
+  final String message;
+  final VoidCallback onConfirm;
+
+  const _ReturnOfficeWarningDialog({
+    required this.title,
+    required this.badgeText,
+    required this.message,
+    required this.onConfirm,
+  });
+
+  @override
+  State<_ReturnOfficeWarningDialog> createState() => _ReturnOfficeWarningDialogState();
+}
+
+class _ReturnOfficeWarningDialogState extends State<_ReturnOfficeWarningDialog>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 800),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _pulseCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      child: Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(24, 28, 24, 22),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(color: const Color(0xFFFCA5A5), width: 1.5),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFFDC2626).withValues(alpha: 0.28),
+                blurRadius: 32,
+                offset: const Offset(0, 12),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedBuilder(
+                animation: _pulseCtrl,
+                builder: (context, _) {
+                  final t = _pulseCtrl.value;
+                  return SizedBox(
+                    width: 96,
+                    height: 96,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Container(
+                          width: 76 + 20 * t,
+                          height: 76 + 20 * t,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: const Color(0xFFEF4444).withValues(alpha: 0.18 * (1 - 0.5 * t)),
+                          ),
+                        ),
+                        Transform.scale(
+                          scale: 0.95 + 0.10 * t,
+                          child: Container(
+                            width: 72,
+                            height: 72,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: const LinearGradient(
+                                colors: [Color(0xFFF59E0B), Color(0xFFDC2626)],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: const Color(0xFFDC2626).withValues(alpha: 0.38),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
+                            ),
+                            child: const Icon(
+                              Icons.warning_amber_rounded,
+                              color: Colors.white,
+                              size: 40,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0xFFFECACA)),
+                ),
+                child: Text(
+                  widget.badgeText,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFB91C1C),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                widget.title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 18.5,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                widget.message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: Color(0xFF475569),
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 22),
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: ElevatedButton.icon(
+                  onPressed: widget.onConfirm,
+                  icon: const Icon(Icons.apartment_rounded, size: 20),
+                  label: const Text(
+                    'Mengerti, Silakan ke Kantor',
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFDC2626),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

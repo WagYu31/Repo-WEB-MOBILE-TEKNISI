@@ -11,10 +11,12 @@ class CoProvider extends ChangeNotifier {
   late PelaksanaanSendResponse _pelaksanaanResponse;
   late ResultState _state;
   String _message = '';
+  Map<String, dynamic>? _absensiSync;
 
   PelaksanaanSendResponse get pelaksanaanResponse => _pelaksanaanResponse;
   ResultState get state => _state;
   String get message => _message;
+  Map<String, dynamic>? get absensiSync => _absensiSync;
 
   Future<dynamic> doCo(
     String kegiatanId,
@@ -25,6 +27,7 @@ class CoProvider extends ChangeNotifier {
     bool? isMock,
   }) async {
     try {
+      _absensiSync = null;
       _state = ResultState.loading;
       notifyListeners();
 
@@ -36,6 +39,7 @@ class CoProvider extends ChangeNotifier {
         accuracy: accuracy,
         isMock: isMock,
       );
+      _absensiSync = response.absensiSync;
 
       if (response.message == "Pelaksanaan kegiatan berhasil ditambahkan") {
         _state = ResultState.hasData;

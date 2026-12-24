@@ -213,11 +213,17 @@ class _LanjutNantiPageState extends State<LanjutNantiPage> {
 
         if (!mounted) return;
 
+        final sync = upload.uploadResponse?.absensiSync;
+        final bool mustReturnOffice = sync != null && sync['must_return_office'] == true;
+
         QuickAlert.show(
           context: context,
-          type: QuickAlertType.success,
-          title: 'Berhasil!',
-          text: 'Tugas dijadwalkan ulang.',
+          type: mustReturnOffice ? QuickAlertType.warning : QuickAlertType.success,
+          title: mustReturnOffice ? 'Wajib Absen Pulang di Kantor!' : 'Berhasil!',
+          text: mustReturnOffice
+              ? (sync['warning_message']?.toString() ??
+                  'Tugas dijadwalkan ulang, namun Absen Pulang belum tercatat. Silakan kembali ke kantor untuk Absen Pulang.')
+              : 'Tugas dijadwalkan ulang.',
           onConfirmBtnTap: () {
             Navigator.pushAndRemoveUntil(
               context,
