@@ -20,27 +20,16 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int _navIdx  = 0; // 0=Kunjungan, 1=TIP TOK, 2=Rekap, 3=Profil
   int _taskTab = 0; // 0=Hari Ini, 1=Semua
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      // Active version check on resume / home load
-      VersionChecker.check().then((vInfo) {
-        if (!mounted) return;
-        if (vInfo.status == UpdateStatus.updateRequired) {
-          Navigator.pushAndRemoveUntil(
-            context,
-            MaterialPageRoute(
-              builder: (_) => ForceUpdatePage(versionInfo: vInfo),
-            ),
-            (_) => false,
-          );
-        }
-      });
+      _verifyVersion();
 
       final prov = context.read<SalesProvider>();
       prov.fetchTasks(filter: 'today');
@@ -48,6 +37,34 @@ class _HomePageState extends State<HomePage> {
       final salesId = prov.profile?.id?.toString() ?? '';
       if (salesId.isNotEmpty) {
         NotificationService().registerPeriodicCheck(salesId);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _verifyVersion();
+    }
+  }
+
+  void _verifyVersion() {
+    VersionChecker.check().then((vInfo) {
+      if (!mounted) return;
+      if (vInfo.status == UpdateStatus.updateRequired) {
+        Navigator.pushAndRemoveUntil(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ForceUpdatePage(versionInfo: vInfo),
+          ),
+          (_) => false,
+        );
       }
     });
   }

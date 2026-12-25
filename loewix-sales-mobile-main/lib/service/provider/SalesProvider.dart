@@ -11,12 +11,14 @@ class SalesProvider extends ChangeNotifier {
   List<VisitTask> _tasks = [];
   bool _isLoading = false;
   String _error = '';
+  Map<String, dynamic>? _lastAbsensiSync;
 
   SalesProfile? get profile => _profile;
   List<VisitTask> get tasks => _tasks;
   bool get isLoading => _isLoading;
   String get error => _error;
   bool get isLoggedIn => _profile != null;
+  Map<String, dynamic>? get lastAbsensiSync => _lastAbsensiSync;
 
   // ─── Saved Accounts ──────────────────────────────────────
   static const _kSavedAccounts = 'saved_accounts';
@@ -168,6 +170,7 @@ class SalesProvider extends ChangeNotifier {
     required String lon,
     bool isMock = false,
   }) async {
+    _lastAbsensiSync = null;
     final res = await _api.clockIn(
       kegiatanId: kegiatanId,
       salesId: _profile!.id,
@@ -175,6 +178,9 @@ class SalesProvider extends ChangeNotifier {
       lon: lon,
       isMock: isMock,
     );
+    if (res['absensi_sync'] is Map) {
+      _lastAbsensiSync = Map<String, dynamic>.from(res['absensi_sync'] as Map);
+    }
     await fetchTasks();
     return res['message'] ?? 'Clock In berhasil';
   }
@@ -194,6 +200,7 @@ class SalesProvider extends ChangeNotifier {
     bool isMock = false,
     List<String> base64Images = const [],
   }) async {
+    _lastAbsensiSync = null;
     final res = await _api.clockOut(
       kegiatanId: kegiatanId,
       salesId: _profile!.id,
@@ -209,6 +216,9 @@ class SalesProvider extends ChangeNotifier {
       isMock: isMock,
       base64Images: base64Images,
     );
+    if (res['absensi_sync'] is Map) {
+      _lastAbsensiSync = Map<String, dynamic>.from(res['absensi_sync'] as Map);
+    }
     await fetchTasks();
     return res['message'] ?? 'Clock Out berhasil';
   }

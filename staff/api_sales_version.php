@@ -10,16 +10,16 @@ header('Access-Control-Allow-Methods: GET');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
 
-$apkUrl = 'https://jadwal.id-giti.com/staff/download/LoewixSales-v1.9.14.apk?v=' . time();
+$apkUrl = 'https://jadwal.id-giti.com/staff/download/LoewixSales-v1.9.15.apk?v=' . time();
 
-$msg = 'Pembaruan v1.9.14: Pemilihan Tanggal Terjual / Faktur dan Tanggal Restock langsung pada audit toko.';
+$msg = 'Pembaruan v1.9.15: Sinkronisasi otomatis absensi kunjungan lapangan & indikator peringatan jam pulang kantor.';
 
 $response = [
     'status'         => 'success',
-    'latest_version' => '1.9.14',
-    'min_version'    => '1.9.14',
-    'version'        => '1.9.14',
-    'version_code'   => 240,
+    'latest_version' => '1.9.15',
+    'min_version'    => '1.9.15',
+    'version'        => '1.9.15',
+    'version_code'   => 250,
     'force_update'   => true,
     'update_url'     => $apkUrl,
     'download_url'   => $apkUrl,
@@ -27,10 +27,10 @@ $response = [
     'force_message'  => $msg,
     'changelog'      => $msg,
     'data' => [
-        'latest_version' => '1.9.14',
-        'min_version'    => '1.9.14',
-        'version'        => '1.9.14',
-        'version_code'   => 240,
+        'latest_version' => '1.9.15',
+        'min_version'    => '1.9.15',
+        'version'        => '1.9.15',
+        'version_code'   => 250,
         'force_update'   => true,
         'update_url'     => $apkUrl,
         'download_url'   => $apkUrl,
