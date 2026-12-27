@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:image_picker/image_picker.dart';
@@ -8,6 +9,7 @@ import '../../core/app_theme.dart';
 import '../../service/api/ApiLink.dart';
 import '../../service/model/SalesModel.dart';
 import '../../service/provider/SalesProvider.dart';
+import '../../service/tracking/LiveTrackingService.dart';
 import '../login/LoginPage.dart';
 
 class ProfilePage extends StatefulWidget {
@@ -17,8 +19,47 @@ class ProfilePage extends StatefulWidget {
   State<ProfilePage> createState() => _ProfilePageState();
 }
 
-class _ProfilePageState extends State<ProfilePage> {
+class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   bool _isUploading = false;
+  bool _gpsEnabled = true;
+  bool _locationAlways = false;
+  bool _batteryOk = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _loadGpsStatus();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _loadGpsStatus();
+    }
+  }
+
+  Future<void> _loadGpsStatus() async {
+    final tracking = LiveTrackingService();
+    final gps = await tracking.isGpsServiceEnabled();
+    final always = await tracking.isLocationAlwaysGranted();
+    final bat = Platform.isAndroid
+        ? await tracking.isIgnoringBatteryOptimizations()
+        : true;
+    if (mounted) {
+      setState(() {
+        _gpsEnabled = gps;
+        _locationAlways = always;
+        _batteryOk = bat;
+      });
+    }
+  }
 
   Future<void> _pickImage(ImageSource source) async {
     final picker = ImagePicker();
@@ -406,6 +447,84 @@ class _ProfilePageState extends State<ProfilePage> {
 
                   const SizedBox(height: 16),
 
+                  // ── Live GPS Tracking & Izin Perangkat ────
+                  Container(
+                    padding: const EdgeInsets.all(18),
+                    decoration: AppTheme.cardDeco(accentColor: AppColors.primary),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.my_location_rounded,
+                                    color: AppColors.primary, size: 18),
+                                const SizedBox(width: 8),
+                                Text('Live Tracking GPS', style: S.h3()),
+                              ],
+                            ),
+                            GestureDetector(
+                              onTap: _loadGpsStatus,
+                              child: Text('Refresh',
+                                  style: S.micro(AppColors.primary)),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Aktif otomatis di jam kerja 06:00 – 20:00 WIB',
+                          style: S.caption(),
+                        ),
+                        const SizedBox(height: 12),
+                        _gpsStatusRow(
+                          icon: Icons.gps_fixed_rounded,
+                          label: 'Layanan GPS HP',
+                          ok: _gpsEnabled,
+                          okText: 'Aktif',
+                          badText: 'Nyalakan',
+                          onTapBad: () async {
+                            await Geolocator.openLocationSettings();
+                          },
+                        ),
+                        _divider(),
+                        _gpsStatusRow(
+                          icon: Icons.all_inclusive_rounded,
+                          label: 'Lokasi "Sepanjang Waktu"',
+                          ok: _locationAlways,
+                          okText: 'Diizinkan',
+                          badText: 'Atur',
+                          onTapBad: () async {
+                            await LiveTrackingService()
+                                .promptLocationAlways(context);
+                            await _loadGpsStatus();
+                          },
+                        ),
+                        if (Platform.isAndroid) ...[
+                          _divider(),
+                          _gpsStatusRow(
+                            icon: Icons.battery_charging_full_rounded,
+                            label: 'Baterai "Tanpa Batasan"',
+                            ok: _batteryOk,
+                            okText: 'Optimal',
+                            badText: 'Bebaskan',
+                            onTapBad: () async {
+                              await LiveTrackingService()
+                                  .requestIgnoreBatteryOptimizations();
+                              await _loadGpsStatus();
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
+                  )
+                      .animate(delay: 400.ms)
+                      .fadeIn(duration: 450.ms)
+                      .slideY(begin: 0.08, end: 0),
+
+                  const SizedBox(height: 16),
+
                   // ── App info ─────────────────────────────
                   Container(
                     padding: const EdgeInsets.all(16),
@@ -499,6 +618,48 @@ class _ProfilePageState extends State<ProfilePage> {
               Text(value, style: S.bodyLg()),
             ],
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _gpsStatusRow({
+    required IconData icon,
+    required String label,
+    required bool ok,
+    required String okText,
+    required String badText,
+    required VoidCallback onTapBad,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Icon(icon, color: ok ? AppColors.success : AppColors.warning, size: 18),
+          const SizedBox(width: 12),
+          Expanded(child: Text(label, style: S.bodySm(AppColors.textPrimary))),
+          if (ok)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.successBg,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.success.withOpacity(0.3)),
+              ),
+              child: Text(okText, style: S.label(AppColors.success)),
+            )
+          else
+            GestureDetector(
+              onTap: onTapBad,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppColors.primary,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(badText, style: S.label(Colors.white)),
+              ),
+            ),
         ],
       ),
     );

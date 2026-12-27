@@ -3,77 +3,80 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 // ────────────────────────────────────────────────────────
-//  COLOR PALETTE — Premium Dark Navy
+//  COLOR PALETTE — Corporate Clean Navy & Royal Blue
 // ────────────────────────────────────────────────────────
 class AppColors {
   AppColors._();
 
-  // Backgrounds (layered depth) - Light Mode Slate
-  static const bg      = Color(0xFFF8FAFC); // Slate 50 (clean light bg)
-  static const surface = Color(0xFFFFFFFF); // White surface
-  static const card    = Color(0xFFFFFFFF); // White card bg
-  static const cardAlt = Color(0xFFF1F5F9); // Slate 100 card alt
+  // Backgrounds (clean enterprise light slate)
+  static const bg      = Color(0xFFF4F7FA);
+  static const surface = Color(0xFFFFFFFF);
+  static const card    = Color(0xFFFFFFFF);
+  static const cardAlt = Color(0xFFEEF2F6);
 
-  // Borders - Light Mode
-  static const border      = Color(0xFFE2E8F0); // Slate 200
-  static const borderLight = Color(0xFFCBD5E1); // Slate 300
+  // Borders
+  static const border      = Color(0xFFE2E8F0);
+  static const borderLight = Color(0xFFCBD5E1);
 
-  // Brand — Bright Yellow/Amber (kuning cerah premium)
-  static const primary      = Color(0xFFEAB308); // Yellow 500
-  static const primaryLight = Color(0xFFFACC15); // Yellow 400
-  static const primaryDark  = Color(0xFFCA8A04); // Yellow 600
-  static const primaryGlow  = Color(0x25EAB308); // Glow
+  // Brand — Corporate Navy & Royal Blue (serasi Web Loewix Sales)
+  static const navy         = Color(0xFF0F172A);
+  static const navySoft     = Color(0xFF1B2738);
+  static const primary      = Color(0xFF2563EB); // Royal Blue 600
+  static const primaryLight = Color(0xFF3B82F6); // Royal Blue 500
+  static const primaryDark  = Color(0xFF1D4ED8); // Royal Blue 700
+  static const primarySoft  = Color(0xFFEFF6FF); // Blue 50
+  static const primaryGlow  = Color(0x262563EB);
 
   // Status — semantic
-  static const success    = Color(0xFF16A34A); // Green 600
-  static const successBg  = Color(0xFFDCFCE7); // Green 100
+  static const success    = Color(0xFF059669); // Emerald 600
+  static const successBg  = Color(0xFFECFDF5); // Emerald 50
   static const warning    = Color(0xFFD97706); // Amber 600
-  static const warningBg  = Color(0xFFFEF3C7); // Amber 100
+  static const warningBg  = Color(0xFFFFFBEB); // Amber 50
   static const error      = Color(0xFFDC2626); // Red 600
-  static const errorBg    = Color(0xFFFEE2E2); // Red 100
+  static const errorBg    = Color(0xFFFEF2F2); // Red 50
   static const pending    = Color(0xFF475569); // Slate 600
   static const pendingBg  = Color(0xFFF1F5F9); // Slate 100
-  static const info       = Color(0xFF0891B2); // Cyan 600
+  static const info       = Color(0xFF0284C7); // Sky 600
 
-  // Text hierarchy - Light Mode Dark Slate
-  static const textPrimary   = Color(0xFF0F172A); // Slate 900
-  static const textSecondary = Color(0xFF475569); // Slate 600
-  static const textMuted     = Color(0xFF64748B); // Slate 500
-  static const textHint      = Color(0xFF94A3B8); // Slate 400
+  // Text hierarchy
+  static const textPrimary   = Color(0xFF0F172A);
+  static const textSecondary = Color(0xFF475569);
+  static const textMuted     = Color(0xFF64748B);
+  static const textHint      = Color(0xFF94A3B8);
 
   // Utility
   static const divider = Color(0xFFE2E8F0);
-  static const overlay = Color(0x50000000);
+  static const overlay = Color(0x660F172A);
   static const white   = Colors.white;
 
-  // Gradients - Light Mode
+  // Gradients — Corporate Clean
   static const gradientPrimary = LinearGradient(
-    colors: [Color(0xFFEAB308), Color(0xFFFDE047)], // Bright yellow gradient
+    colors: [Color(0xFF1D4ED8), Color(0xFF2563EB)],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
   static const gradientBg = LinearGradient(
-    colors: [Color(0xFFF8FAFC), Color(0xFFFFFFFF), Color(0xFFF1F5F9)],
+    colors: [Color(0xFFF4F7FA), Color(0xFFFFFFFF), Color(0xFFEEF2F6)],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
   static const gradientHeader = LinearGradient(
-    colors: [Color(0xFFFEF9C3), Color(0xFFF8FAFC)], // Soft yellow-white header
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
+    colors: [Color(0xFF0F172A), Color(0xFF1E3A8A)],
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
   );
 }
 
 // ────────────────────────────────────────────────────────
-//  TYPOGRAPHY — Inter (ISO Corporate Standard)
+//  TYPOGRAPHY — Inter (Corporate Standard)
 // ────────────────────────────────────────────────────────
 class S {
   S._();
 
   static TextStyle display([Color? c]) => GoogleFonts.inter(
-    fontSize: 28, fontWeight: FontWeight.w700,
+    fontSize: 26, fontWeight: FontWeight.w800,
     color: c ?? AppColors.textPrimary,
-    letterSpacing: -0.8, height: 1.15,
+    letterSpacing: -0.7, height: 1.15,
   );
 
   static TextStyle h1([Color? c]) => GoogleFonts.inter(
@@ -83,7 +86,7 @@ class S {
   );
 
   static TextStyle h2([Color? c]) => GoogleFonts.inter(
-    fontSize: 18, fontWeight: FontWeight.w600,
+    fontSize: 17, fontWeight: FontWeight.w700,
     color: c ?? AppColors.textPrimary,
     letterSpacing: -0.3, height: 1.3,
   );
@@ -94,8 +97,8 @@ class S {
   );
 
   static TextStyle bodyLg([Color? c]) => GoogleFonts.inter(
-    fontSize: 15, fontWeight: FontWeight.w500,
-    color: c ?? AppColors.textPrimary, height: 1.5,
+    fontSize: 14.5, fontWeight: FontWeight.w600,
+    color: c ?? AppColors.textPrimary, height: 1.45,
   );
 
   static TextStyle body([Color? c]) => GoogleFonts.inter(
@@ -104,7 +107,7 @@ class S {
   );
 
   static TextStyle bodySm([Color? c]) => GoogleFonts.inter(
-    fontSize: 13, fontWeight: FontWeight.w400,
+    fontSize: 13, fontWeight: FontWeight.w500,
     color: c ?? AppColors.textSecondary, height: 1.4,
   );
 
@@ -114,22 +117,22 @@ class S {
   );
 
   static TextStyle micro([Color? c]) => GoogleFonts.inter(
-    fontSize: 11, fontWeight: FontWeight.w500,
-    color: c ?? AppColors.textMuted, letterSpacing: 0.2,
+    fontSize: 11, fontWeight: FontWeight.w600,
+    color: c ?? AppColors.textMuted, letterSpacing: 0.15,
   );
 
   static TextStyle label([Color? c]) => GoogleFonts.inter(
-    fontSize: 10, fontWeight: FontWeight.w600,
-    color: c ?? AppColors.textMuted, letterSpacing: 0.5,
+    fontSize: 10.5, fontWeight: FontWeight.w600,
+    color: c ?? AppColors.textMuted, letterSpacing: 0.35,
   );
 
   static TextStyle btn([Color? c]) => GoogleFonts.inter(
-    fontSize: 15, fontWeight: FontWeight.w600,
-    color: c ?? AppColors.white, letterSpacing: 0.2,
+    fontSize: 14.5, fontWeight: FontWeight.w700,
+    color: c ?? AppColors.white, letterSpacing: 0.1,
   );
 
   static TextStyle btnSm([Color? c]) => GoogleFonts.inter(
-    fontSize: 13, fontWeight: FontWeight.w600,
+    fontSize: 12.5, fontWeight: FontWeight.w600,
     color: c ?? AppColors.white,
   );
 }
@@ -143,18 +146,18 @@ class AppTheme {
   static ThemeData get light => ThemeData(
     brightness: Brightness.light,
     scaffoldBackgroundColor: AppColors.bg,
-    colorScheme: ColorScheme.light(
+    colorScheme: const ColorScheme.light(
       primary: AppColors.primary,
-      secondary: AppColors.primaryLight,
+      secondary: AppColors.navy,
       surface: AppColors.surface,
       error: AppColors.error,
     ),
     useMaterial3: true,
     fontFamily: GoogleFonts.inter().fontFamily,
     appBarTheme: AppBarTheme(
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppColors.surface,
       elevation: 0,
-      scrolledUnderElevation: 0,
+      scrolledUnderElevation: 0.5,
       centerTitle: false,
       titleTextStyle: S.h3(),
       iconTheme: const IconThemeData(color: AppColors.textPrimary, size: 22),
@@ -176,28 +179,28 @@ class AppTheme {
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: AppColors.surface,
+      fillColor: const Color(0xFFF8FAFC),
       hintStyle: S.body(AppColors.textHint),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         borderSide: const BorderSide(color: AppColors.border),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         borderSide: const BorderSide(color: AppColors.border),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: AppColors.primary, width: 1.8),
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: AppColors.primary, width: 1.6),
       ),
     ),
     progressIndicatorTheme: const ProgressIndicatorThemeData(
       color: AppColors.primary,
     ),
     snackBarTheme: SnackBarThemeData(
-      backgroundColor: AppColors.cardAlt,
-      contentTextStyle: S.body(AppColors.textPrimary),
+      backgroundColor: AppColors.navy,
+      contentTextStyle: S.body(AppColors.white),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       behavior: SnackBarBehavior.floating,
     ),
@@ -208,53 +211,48 @@ class AppTheme {
   // ── Card Decoration ───────────────────────────────────
   static BoxDecoration cardDeco({
     Color? accentColor,
-    double radius = 16,
+    double radius = 14,
     bool elevated = false,
   }) =>
       BoxDecoration(
         color: AppColors.card,
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(
-          color: accentColor?.withOpacity(0.35) ?? AppColors.border,
+          color: accentColor?.withOpacity(0.32) ?? AppColors.border,
+          width: 1,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(elevated ? 0.12 : 0.05),
+            color: const Color(0xFF0F172A).withOpacity(elevated ? 0.08 : 0.04),
             blurRadius: elevated ? 16 : 8,
-            offset: const Offset(0, 4),
+            offset: const Offset(0, 3),
           ),
-          if (accentColor != null)
-            BoxShadow(
-              color: accentColor.withOpacity(0.04),
-              blurRadius: 16,
-              spreadRadius: 1,
-            ),
         ],
       );
 
   // ── Gradient Button Decoration ────────────────────────
-  static BoxDecoration btnDeco({double radius = 14}) => BoxDecoration(
+  static BoxDecoration btnDeco({double radius = 12}) => BoxDecoration(
     gradient: AppColors.gradientPrimary,
     borderRadius: BorderRadius.circular(radius),
     boxShadow: [
       BoxShadow(
-        color: AppColors.primary.withOpacity(0.25),
-        blurRadius: 14,
-        offset: const Offset(0, 5),
+        color: AppColors.primary.withOpacity(0.28),
+        blurRadius: 12,
+        offset: const Offset(0, 4),
       ),
     ],
   );
 
-  // ── Glass Card ────────────────────────────────────────
-  static BoxDecoration glassDeco({double radius = 20}) => BoxDecoration(
-    color: AppColors.card.withOpacity(0.9),
+  // ── Clean Elevated Card ───────────────────────────────
+  static BoxDecoration glassDeco({double radius = 18}) => BoxDecoration(
+    color: AppColors.card,
     borderRadius: BorderRadius.circular(radius),
-    border: Border.all(color: AppColors.borderLight.withOpacity(0.4)),
+    border: Border.all(color: AppColors.border),
     boxShadow: [
       BoxShadow(
-        color: Colors.black.withOpacity(0.08),
-        blurRadius: 16,
-        offset: const Offset(0, 6),
+        color: const Color(0xFF0F172A).withOpacity(0.08),
+        blurRadius: 20,
+        offset: const Offset(0, 8),
       ),
     ],
   );

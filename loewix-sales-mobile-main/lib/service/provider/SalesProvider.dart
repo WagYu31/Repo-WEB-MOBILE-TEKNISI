@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api/ApiSales.dart';
 import '../model/SalesModel.dart';
+import '../tracking/LiveTrackingService.dart';
 
 class SalesProvider extends ChangeNotifier {
   final ApiSales _api = ApiSales();
@@ -103,6 +104,7 @@ class SalesProvider extends ChangeNotifier {
 
   // ─── Logout ───────────────────────────────────────────────
   Future<void> logout() async {
+    await LiveTrackingService().stopTracking();
     final prefs = await SharedPreferences.getInstance();
     // Hapus sesi aktif TAPI jangan hapus saved accounts
     await prefs.remove('sales_id');

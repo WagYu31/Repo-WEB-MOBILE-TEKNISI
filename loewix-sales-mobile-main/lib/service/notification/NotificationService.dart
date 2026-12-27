@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:workmanager/workmanager.dart';
 import '../api/ApiLink.dart';
 
@@ -11,9 +12,61 @@ void salesCallbackDispatcher() {
   Workmanager().executeTask((task, inputData) async {
     if (task == 'checkSalesKunjungan') {
       await _checkAndNotifySales(inputData);
+    } else if (task == 'salesLiveTrackingWatchdog') {
+      await _sendWatchdogGpsPing(inputData);
     }
     return true;
   });
+}
+
+Future<void> _sendWatchdogGpsPing(Map<String, dynamic>? inputData) async {
+  final salesId = inputData?['salesId']?.toString() ?? '';
+  if (salesId.isEmpty || salesId == '0') return;
+
+  // Hanya kirim di jam kerja 06:00 - 20:00 WIB
+  final wibNow = DateTime.now().toUtc().add(const Duration(hours: 7));
+  if (wibNow.hour < 6 || wibNow.hour >= 20) return;
+
+  try {
+    final enabled = await Geolocator.isLocationServiceEnabled();
+    final httpClient = HttpClient()
+      ..badCertificateCallback = (cert, host, port) => true;
+
+    Map<String, dynamic> payload;
+    if (!enabled) {
+      payload = {'sales_id': salesId, 'gps_disabled': 1};
+    } else {
+      Position? pos;
+      try {
+        pos = await Geolocator.getCurrentPosition(
+          desiredAccuracy: LocationAccuracy.high,
+          timeLimit: const Duration(seconds: 8),
+        );
+      } catch (_) {
+        pos = await Geolocator.getLastKnownPosition();
+      }
+      if (pos == null || (pos.latitude.abs() < 0.00001 && pos.longitude.abs() < 0.00001)) {
+        httpClient.close();
+        return;
+      }
+      payload = {
+        'sales_id': salesId,
+        'latitude': pos.latitude.toString(),
+        'longitude': pos.longitude.toString(),
+        'accuracy': pos.accuracy.toStringAsFixed(1),
+        'speed': (pos.speed * 3.6).toStringAsFixed(1),
+        'heading': pos.heading.toStringAsFixed(1),
+        'is_mock': pos.isMocked ? 1 : 0,
+        'gps_disabled': 0,
+      };
+    }
+
+    final req = await httpClient.postUrl(Uri.parse(Api.SalesTrackingUrl));
+    req.headers.set('Content-Type', 'application/json');
+    req.write(jsonEncode(payload));
+    await req.close();
+    httpClient.close();
+  } catch (_) {}
 }
 
 Future<void> _checkAndNotifySales(Map<String, dynamic>? inputData) async {

@@ -148,42 +148,47 @@ class _LoginPageState extends State<LoginPage> {
       backgroundColor: AppColors.bg,
       body: Stack(
         children: [
-          // Dekorasi orb
-          Positioned(top: -80, left: -60,
-              child: _Orb(size: 260, color: AppColors.primary.withOpacity(0.18))),
-          Positioned(bottom: 40, right: -80,
-              child: _Orb(size: 300, color: AppColors.primary.withOpacity(0.10))),
+          // Corporate Navy Top Hero Backdrop
+          Container(
+            height: 290,
+            decoration: const BoxDecoration(
+              gradient: AppColors.gradientHeader,
+              borderRadius: BorderRadius.vertical(bottom: Radius.circular(32)),
+            ),
+          ),
 
           SafeArea(
             child: Center(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
+                padding: const EdgeInsets.symmetric(horizontal: 22),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 20),
 
                     // Logo Loewix
                     _LogoBadge()
                         .animate()
-                        .fadeIn(duration: 600.ms)
-                        .scale(begin: const Offset(0.7, 0.7),
+                        .fadeIn(duration: 500.ms)
+                        .scale(
+                            begin: const Offset(0.85, 0.85),
                             curve: Curves.easeOutBack),
 
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 14),
 
-                    Text('Loewix Sales', style: S.display())
-                        .animate(delay: 200.ms)
-                        .fadeIn(duration: 500.ms)
-                        .slideY(begin: 0.2, end: 0),
+                    Text('Loewix Sales', style: S.display(Colors.white))
+                        .animate(delay: 120.ms)
+                        .fadeIn(duration: 450.ms)
+                        .slideY(begin: 0.15, end: 0),
 
-                    const SizedBox(height: 6),
-                    Text('Portal Kunjungan Sales PT. Loewix Indonesia',
-                        style: S.caption(AppColors.textMuted),
-                        textAlign: TextAlign.center)
-                        .animate(delay: 300.ms).fadeIn(duration: 500.ms),
+                    const SizedBox(height: 5),
+                    Text(
+                      'Portal Kunjungan & Live Tracking Sales • PT. Loewix Indonesia',
+                      style: S.caption(const Color(0xFFCBD5E1)),
+                      textAlign: TextAlign.center,
+                    ).animate(delay: 200.ms).fadeIn(duration: 450.ms),
 
-                    const SizedBox(height: 36),
+                    const SizedBox(height: 26),
 
                     // Login Card
                     _LoginCard(
@@ -197,16 +202,16 @@ class _LoginPageState extends State<LoginPage> {
                       onLogin: _doLogin,
                       onTapSaved: _showSavedAccounts,
                     )
-                        .animate(delay: 400.ms)
-                        .fadeIn(duration: 600.ms)
-                        .slideY(begin: 0.15, end: 0,
-                            curve: Curves.easeOut),
+                        .animate(delay: 260.ms)
+                        .fadeIn(duration: 500.ms)
+                        .slideY(begin: 0.1, end: 0, curve: Curves.easeOut),
 
-                    const SizedBox(height: 32),
+                    const SizedBox(height: 26),
 
                     Text('© 2026 PT. Loewix Indonesia',
                         style: S.label(AppColors.textMuted))
-                        .animate(delay: 600.ms).fadeIn(duration: 500.ms),
+                        .animate(delay: 400.ms)
+                        .fadeIn(duration: 400.ms),
 
                     const SizedBox(height: 20),
                   ],
@@ -225,15 +230,17 @@ class _LogoBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 100, height: 100,
+      width: 86,
+      height: 86,
       decoration: BoxDecoration(
         color: Colors.white,
         shape: BoxShape.circle,
+        border: Border.all(color: Colors.white.withOpacity(0.25), width: 3),
         boxShadow: [
-          BoxShadow(color: AppColors.primary.withOpacity(0.45),
-              blurRadius: 36, spreadRadius: 6),
-          BoxShadow(color: AppColors.primary.withOpacity(0.15),
-              blurRadius: 60, spreadRadius: 10),
+          BoxShadow(
+              color: Colors.black.withOpacity(0.22),
+              blurRadius: 20,
+              offset: const Offset(0, 6)),
         ],
       ),
       child: ClipOval(
@@ -242,23 +249,6 @@ class _LogoBadge extends StatelessWidget {
           child: Image.asset('assets/images/logo_loewix.jpg',
               fit: BoxFit.contain),
         ),
-      ),
-    );
-  }
-}
-
-// ── Decorative Orb ───────────────────────────────────────
-class _Orb extends StatelessWidget {
-  final double size;
-  final Color color;
-  const _Orb({required this.size, required this.color});
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size, height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: RadialGradient(colors: [color, Colors.transparent]),
       ),
     );
   }
