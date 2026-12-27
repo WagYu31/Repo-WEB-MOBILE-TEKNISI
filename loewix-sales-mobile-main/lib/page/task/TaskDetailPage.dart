@@ -55,15 +55,13 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
   }
 
   void _initCustomerLocation() {
-    final latStr = _task.latCustomer;
-    final lonStr = _task.lonCustomer;
-    if (latStr != null && latStr.isNotEmpty && lonStr != null && lonStr.isNotEmpty) {
-      final lat = double.tryParse(latStr);
-      final lon = double.tryParse(lonStr);
-      if (lat != null && lon != null) {
-        _customerLatLng = LatLng(lat, lon);
-        return;
-      }
+    final lat = double.tryParse(_task.latKegiatan ?? '') ??
+        double.tryParse(_task.latCustomer ?? '');
+    final lon = double.tryParse(_task.lonKegiatan ?? '') ??
+        double.tryParse(_task.lonCustomer ?? '');
+    if (lat != null && lon != null && lat.abs() > 0.001 && lon.abs() > 0.001) {
+      _customerLatLng = LatLng(lat, lon);
+      return;
     }
     _geocodeAddress();
   }
@@ -1260,57 +1258,75 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
                                 ),
                                 children: [
                                   TileLayer(
-                                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                                    urlTemplate: 'https://{s}.google.com/vt/lyrs=m&hl=id&x={x}&y={y}&z={z}',
+                                    subdomains: const ['mt0', 'mt1', 'mt2', 'mt3'],
                                     userAgentPackageName: 'com.loewix.sales',
                                   ),
                                   if (_customerLatLng != null)
-                                    MarkerLayer(
-                                      markers: [
+                                    CircleLayer(
+                                      circles: [
+                                        CircleMarker(
+                                          point: _customerLatLng!,
+                                          radius: t.radGeofence.toDouble(),
+                                          useRadiusInMeter: true,
+                                          color: AppColors.primary.withOpacity(0.14),
+                                          borderColor: AppColors.primary,
+                                          borderStrokeWidth: 1.8,
+                                        ),
+                                      ],
+                                    ),
+                                  if (_customerLatLng != null && _userLatLng != null)
+                                    PolylineLayer(
+                                      polylines: [
+                                        Polyline(
+                                          points: [_userLatLng!, _customerLatLng!],
+                                          strokeWidth: 3.5,
+                                          color: AppColors.primary,
+                                          isDotted: true,
+                                        ),
+                                      ],
+                                    ),
+                                  MarkerLayer(
+                                    markers: [
+                                      if (_customerLatLng != null)
                                         Marker(
                                           point: _customerLatLng!,
-                                          width: 40,
-                                          height: 40,
-                                          child: const Icon(Icons.location_on, color: Colors.red, size: 36),
-                                        ),
-                                      ],
-                                    ),
-                                  if (_userLatLng != null)
-                                    MarkerLayer(
-                                      markers: [
-                                        Marker(
-                                          point: _userLatLng!,
-                                          width: 30,
-                                          height: 30,
+                                          width: 38,
+                                          height: 38,
                                           child: Container(
                                             decoration: BoxDecoration(
-                                              color: Colors.blue.withOpacity(0.2),
-                                              shape: BoxShape.circle,
-                                            ),
-                                            child: Center(
-                                              child: Container(
-                                                width: 14,
-                                                height: 14,
-                                                decoration: const BoxDecoration(
-                                                  color: Colors.blue,
-                                                  shape: BoxShape.circle,
-                                                ),
-                                                child: Center(
-                                                  child: Container(
-                                                    width: 10,
-                                                    height: 10,
-                                                    decoration: BoxDecoration(
-                                                      color: Colors.white,
-                                                      shape: BoxShape.circle,
-                                                      border: Border.all(color: Colors.blue, width: 2),
-                                                    ),
-                                                  ),
-                                                ),
+                                              borderRadius: BorderRadius.circular(11),
+                                              gradient: const LinearGradient(
+                                                colors: [Color(0xFFEF4444), Color(0xFFB91C1C)],
                                               ),
+                                              border: Border.all(color: Colors.white, width: 2),
+                                              boxShadow: [
+                                                BoxShadow(
+                                                  color: Colors.black.withOpacity(0.28),
+                                                  blurRadius: 6,
+                                                  offset: const Offset(0, 3),
+                                                ),
+                                              ],
                                             ),
+                                            child: const Icon(Icons.storefront_rounded,
+                                                color: Colors.white, size: 18),
                                           ),
                                         ),
-                                      ],
-                                    ),
+                                      if (_userLatLng != null)
+                                        Marker(
+                                          point: _userLatLng!,
+                                          width: 48,
+                                          height: 48,
+                                          child: Image.asset(
+                                            'assets/images/sales_motor_3d.png',
+                                            width: 46,
+                                            height: 46,
+                                            fit: BoxFit.contain,
+                                            filterQuality: FilterQuality.high,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
                                 ],
                               ),
                               if (_isGeocoding)

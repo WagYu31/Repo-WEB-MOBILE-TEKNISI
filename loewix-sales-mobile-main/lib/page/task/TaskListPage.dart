@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../core/app_theme.dart';
 import '../../service/model/SalesModel.dart';
-import 'TaskDetailPage.dart';
+import 'VisitLiveMapPage.dart';
 
 class TaskListPage extends StatelessWidget {
   final List<VisitTask> tasks;
@@ -71,7 +71,7 @@ class _TaskCard extends StatelessWidget {
       onTap: () => Navigator.push(
         context,
         PageRouteBuilder(
-          pageBuilder: (_, a, __) => TaskDetailPage(task: task),
+          pageBuilder: (_, a, __) => VisitLiveMapPage(task: task),
           transitionsBuilder: (_, anim, __, child) => SlideTransition(
             position: Tween(begin: const Offset(1, 0), end: Offset.zero)
                 .animate(CurvedAnimation(parent: anim, curve: Curves.easeOut)),
@@ -185,13 +185,43 @@ class _TaskCard extends StatelessWidget {
                             ),
                             const SizedBox(height: 4),
 
-                            // Jadwal
+                            // Jadwal + 3D Map Pill
                             Row(
                               children: [
                                 const Icon(Icons.access_time_rounded,
                                     size: 13, color: AppColors.textMuted),
                                 const SizedBox(width: 4),
-                                Text(jadwalStr, style: S.caption()),
+                                Expanded(
+                                  child: Text(
+                                    jadwalStr,
+                                    style: S.caption(),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 7, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.primarySoft,
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                        color: AppColors.primary.withOpacity(0.25)),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.navigation_rounded,
+                                          size: 10.5, color: AppColors.primary),
+                                      const SizedBox(width: 3),
+                                      Text(
+                                        'Peta 3D',
+                                        style: S.micro(AppColors.primary)
+                                            .copyWith(fontSize: 9.5),
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               ],
                             ),
 
