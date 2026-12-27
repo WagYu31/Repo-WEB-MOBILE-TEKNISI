@@ -7,5 +7,5 @@ class Api {
       'https://sales.id-giti.com/modul-aplikasi-sales/update_sales_location.php';
 
   /// Versi app saat ini — naikkan setiap rilis baru
-  static const String AppVersion = '2.1.0';
+  static const String AppVersion = '2.2.0';
 }

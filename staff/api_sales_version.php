@@ -10,16 +10,16 @@ header('Access-Control-Allow-Methods: GET');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
 
-$apkUrl = 'https://jadwal.id-giti.com/staff/download/LoewixSales-v2.1.0.apk?v=' . time();
+$apkUrl = 'https://jadwal.id-giti.com/staff/download/LoewixSales-v2.2.0.apk?v=' . time();
 
-$msg = 'Pembaruan v2.1.0: Peta Navigasi Live Full-Screen 3D Motor Sales (Google Maps & Satelit), rute jalan OSRM real-time, radar geofence check-in, & stepper progres kunjungan baru!';
+$msg = 'Pembaruan v2.2.0: Kompas HP real-time (motor ikut arah hadap HP Utara/Timur/Selatan/Barat), motor meluncur halus saat jalan, & Mode Navigasi Turn-by-Turn langsung di dalam aplikasi!';
 
 $response = [
     'status'         => 'success',
-    'latest_version' => '2.1.0',
-    'min_version'    => '2.1.0',
-    'version'        => '2.1.0',
-    'version_code'   => 270,
+    'latest_version' => '2.2.0',
+    'min_version'    => '2.2.0',
+    'version'        => '2.2.0',
+    'version_code'   => 280,
     'force_update'   => true,
     'update_url'     => $apkUrl,
     'download_url'   => $apkUrl,
